@@ -14,7 +14,16 @@ let state = emptyState();
 let storageAvailable = true;
 let publishedCatalog = null, catalogCategories = [];
 let favoriteIds = new Set();
-async function loadCatalog() { const data = await request('/api/catalog'); publishedCatalog = data.courses; catalogCategories = data.categories; }
+const categoryRenames = {
+  'category-1': ['AI 入門', '輕鬆起步'],
+  'category-2': ['理論基礎', '觀念打底'],
+  'category-3': ['進階實作', '實戰應用'],
+  'category-4': ['AI 開發', '開發創造']
+};
+const initialCategoryIds = { 'ai-starter': 'category-1', 'ai-foundations': 'category-2', 'ai-workflows': 'category-3', 'ai-developer': 'category-4' };
+function categoryLabel(id, name) { const rename = categoryRenames[id]; return rename && name === rename[0] ? rename[1] : name; }
+function displayCourse(c) { return { ...c, category: categoryLabel(c.categoryId ?? initialCategoryIds[c.id], c.category) }; }
+async function loadCatalog() { const data = await request('/api/catalog'); publishedCatalog = data.courses.map(displayCourse); catalogCategories = data.categories.map(c => ({ ...c, name: categoryLabel(c.id, c.name) })); }
 async function loadLearning() { if (!account) { favoriteIds.clear(); return; } const userId = account.id, [data,favorites] = await Promise.all([request('/api/learning'),request('/api/favorites')]); if (account?.id !== userId) return; favoriteIds = new Set(favorites.favorites); state.completed = data.completed; state.answers = data.answers; state.assessment = data.answers ? assess(data.answers) : null; mapStage = state.assessment?.stage ?? 0; }
 function readDrafts(key) {
 storageKey = key;
@@ -38,8 +47,8 @@ readDrafts(STORE);
 let filter = 'all', search = '', carouselIndex = 0, carouselTimer, mapStage = state.assessment?.stage ?? 0, quizAnswers = [], quizIndex = 0, toastTimer;
 const money = n => `NT$ ${Number(n).toLocaleString('zh-TW')}`;
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const visibleCourses = () => (publishedCatalog ?? state.courses).filter(c => c.published);
-const courseById = id => (publishedCatalog ?? state.courses).find(c => c.id === id);
+const visibleCourses = () => (publishedCatalog ?? state.courses).filter(c => c.published).map(displayCourse);
+const courseById = id => { const c = (publishedCatalog ?? state.courses).find(c => c.id === id); return c ? displayCourse(c) : c; };
 function save() {
   try { localStorage.setItem(storageKey, JSON.stringify({ ...state, version: 1 })); }
   catch { storageAvailable = false; toast('瀏覽器無法保存紀錄；本次操作僅保留到頁面關閉。'); }
@@ -62,11 +71,11 @@ function art(kind) {
   return start + (arts[kind] ?? arts.prompt) + end;
 }
 function courseVisual(c, extra = '') { const image = ({prompt:1,nodes:2,workflow:3,code:4})[c.art] ?? 1; return `<div class="course-visual ${c.color} ${extra}"><span class="visual-label">${escape(c.badge)}</span><img class="course-photo" src="assets/course-${image}.png" alt=""><span class="visual-number">PENTASKILL / 0${c.stage + 1}</span></div>`; }
-function courseCard(c) { const followed=favoriteIds.has(c.id);return `<article class="course-card">${courseVisual(c)}<div class="course-body"><div class="course-category"><span>${escape(c.category)}</span><button type="button" class="favorite-button" data-action="favorite" data-id="${escape(c.id)}" aria-pressed="${followed}" aria-label="${followed?'取消追蹤':'追蹤'}：${escape(c.title)}" title="${followed?'取消追蹤':'追蹤課程'}">${followed?'♥':'♡'}</button></div><h3><a href="#course/${c.id}">${escape(c.title)}</a></h3><div class="course-meta"><span>◷ ${escape(c.duration)}</span><span>▤ ${c.lessons} 個單元</span></div><div class="course-bottom"><span class="price"><small>NT$</small>${c.price.toLocaleString('zh-TW')}</span><a href="#course/${c.id}" class="text-link" aria-label="了解課程：${escape(c.title)}">了解課程 ↗</a></div></div></article>`; }
+function courseCard(c) { const followed=favoriteIds.has(c.id);return `<article class="course-card">${courseVisual(c)}<div class="course-body"><div class="course-category"><span>${escape(c.category)}</span><button type="button" class="favorite-button" data-action="favorite" data-id="${escape(c.id)}" aria-pressed="${followed}" aria-label="${followed?'取消追蹤':'追蹤'}：${escape(c.title)}" title="${followed?'取消追蹤':'追蹤課程'}">${followed?'♥':'♡'}</button></div><h3><a href="#course/${c.id}">${escape(c.title)}</a></h3><div class="course-meta"><span>◷ ${escape(c.duration)}</span><span>▤ ${c.lessons} 個單元</span></div><div class="course-bottom"><span class="price"><small>NT$</small>${c.price.toLocaleString('zh-TW')}</span><a href="#course/${c.id}" class="text-link" aria-label="了解課程：${escape(c.title)}"><span class="course-link-label">了解課程 ↗</span><span class="magnifier-glass" aria-hidden="true"></span></a></div></div></article>`; }
 function teaserMap() { return `<div class="path-line">${stages.map((s, i) => `<a class="path-step" href="#map">${stageIcon(i)}<strong>${s.short}</strong><small>LEVEL ${s.number}</small></a>`).join('')}</div>`; }
 function heroArt() { return `<div class="hero-art" aria-label="課程學習筆記示意"><div class="workshop-sheet"><div class="workshop-top"><span>精五門　學習筆記</span><span>課程內容示意</span></div><h2>把問題說清楚</h2><p>從第一個好問題開始，練習讓 AI 理解你的需求。</p><ol><li><b>描述任務</b><small>說明你希望完成什麼</small></li><li><b>補足情境與限制</b><small>提供背景、格式與需要注意的細節</small></li><li><b>檢查與調整</b><small>查核回答，再依需求修改</small></li></ol></div></div>`; }
 
-let bannerTimer;
+let bannerTimer, exploreObserver;
 function mountCourseBanner() {
   clearInterval(bannerTimer);
   const courses = visibleCourses().filter(c => c.featured !== false);
@@ -75,25 +84,106 @@ function mountCourseBanner() {
   const banner = document.createElement('section');
   banner.className = 'featured-banner';
   banner.setAttribute('aria-label', '精選課程輪播');
+  banner.setAttribute('aria-roledescription', '輪播');
   hero.before(banner);
   let current = 0, paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  banner.innerHTML = `<div class="featured-banner-stage">${courses.map((c, i) => {
+    const image = ({ prompt: 1, nodes: 2, workflow: 3, code: 4 })[c.art] ?? 1;
+    return `<article class="featured-banner-card" data-index="${i}" aria-label="第 ${i + 1} 張，共 ${courses.length} 張"><img src="assets/course-${image}.png" alt=""><div class="featured-banner-copy"><span>精五門精選課程</span><h2>${escape(c.title)}</h2><p>${escape(c.subtitle)}</p><a class="button button-light featured-banner-link" href="#course/${escape(c.id)}"><span>查看課程 →</span></a></div><button class="featured-banner-select" type="button" data-banner="select" data-index="${i}" aria-label="切換至 ${escape(c.title)}"></button></article>`;
+  }).join('')}</div><div class="featured-banner-controls"><button type="button" data-banner="previous" aria-label="上一張">←</button><div class="featured-banner-dots" aria-label="選擇課程">${courses.map((c, i) => `<button type="button" class="featured-banner-dot" data-banner="dot" data-index="${i}" aria-label="第 ${i + 1} 張：${escape(c.title)}"></button>`).join('')}</div><span class="featured-banner-count" aria-live="polite"></span><button type="button" data-banner="next" aria-label="下一張">→</button><button type="button" data-banner="pause"></button></div>`;
+  const cards = $$('.featured-banner-card', banner), dots = $$('.featured-banner-dot', banner);
   const paint = () => {
-    const c = courses[current], image = ({ prompt: 1, nodes: 2, workflow: 3, code: 4 })[c.art] ?? 1;
-    banner.innerHTML = `<img src="assets/course-${image}.png" alt=""><div class="featured-banner-copy"><span>精五門精選課程</span><h2>${escape(c.title)}</h2><p>${escape(c.subtitle)}</p><a class="button button-light" href="#course/${escape(c.id)}">查看課程 →</a></div><div class="featured-banner-controls"><button type="button" data-banner="previous" aria-label="上一張">←</button><span aria-live="polite">${current + 1} / ${courses.length}</span><button type="button" data-banner="next" aria-label="下一張">→</button><button type="button" data-banner="pause" aria-label="${paused ? '播放輪播' : '暫停輪播'}" aria-pressed="${paused}">${paused ? '▷' : 'Ⅱ'}</button></div>`;
+    cards.forEach((card, i) => {
+      let distance = i - current;
+      if (distance > courses.length / 2) distance -= courses.length;
+      if (distance < -courses.length / 2) distance += courses.length;
+      if (courses.length === 2 && distance === -1) distance = 1;
+      card.style.setProperty('--distance', distance);
+      card.style.setProperty('--depth', Math.abs(distance));
+      card.style.zIndex = String(courses.length - Math.abs(distance));
+      card.classList.toggle('is-current', distance === 0);
+      card.classList.toggle('is-visible', Math.abs(distance) <= 2);
+      card.classList.toggle('is-next', distance === 1);
+      $('.featured-banner-copy', card).setAttribute('aria-hidden', String(distance !== 0));
+      const link = $('a', card), select = $('.featured-banner-select', card);
+      link.tabIndex = distance === 0 ? 0 : -1;
+      const selectable = matchMedia('(max-width: 760px)').matches ? distance === 1 : distance !== 0 && Math.abs(distance) <= 2;
+      select.tabIndex = selectable ? 0 : -1;
+      select.disabled = !selectable;
+    });
+    dots.forEach((dot, i) => dot.setAttribute('aria-current', String(i === current)));
+    $('.featured-banner-count', banner).textContent = `${current + 1} / ${courses.length}`;
+    const pauseButton = $('[data-banner="pause"]', banner);
+    pauseButton.setAttribute('aria-label', paused ? '播放輪播' : '暫停輪播');
+    pauseButton.setAttribute('aria-pressed', String(paused));
+    pauseButton.textContent = paused ? '▷' : 'Ⅱ';
   };
-  const start = () => { clearInterval(bannerTimer); if (!paused && courses.length > 1 && !document.hidden && !banner.matches(':hover') && !banner.contains(document.activeElement)) bannerTimer = setInterval(() => { if (!modal.open && !document.hidden) { current = (current + 1) % courses.length; paint(); } }, 6000); };
-  banner.addEventListener('click', e => { const action = e.target.closest('[data-banner]')?.dataset.banner; if (!action) return; if (action === 'pause') paused = !paused; else current = (current + (action === 'next' ? 1 : courses.length - 1)) % courses.length; paint(); banner.querySelector(`[data-banner="${action}"]`)?.focus({ preventScroll: true }); start(); });
+  const start = () => {
+    clearInterval(bannerTimer);
+    if (!paused && courses.length > 1 && !document.hidden && !banner.matches(':hover') && !banner.contains(document.activeElement)) {
+      bannerTimer = setInterval(() => { if (!modal.open && !document.hidden) { current = (current + 1) % courses.length; paint(); } }, 6000);
+    }
+  };
+  banner.addEventListener('click', e => {
+    const button = e.target.closest('[data-banner]');
+    if (!button) return;
+    const action = button.dataset.banner;
+    if (action === 'pause') paused = !paused;
+    else if (action === 'select' || action === 'dot') current = Number(button.dataset.index);
+    else current = (current + (action === 'next' ? 1 : courses.length - 1)) % courses.length;
+    paint();
+    if (action === 'select') dots[current].focus({ preventScroll: true });
+    start();
+  });
   banner.addEventListener('mouseenter', () => clearInterval(bannerTimer));
   banner.addEventListener('mouseleave', start);
   banner.addEventListener('focusin', () => clearInterval(bannerTimer));
   banner.addEventListener('focusout', e => { if (!banner.contains(e.relatedTarget)) start(); });
+  let touchStart = null, suppressClick = false;
+  const stage = $('.featured-banner-stage', banner);
+  stage.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) return;
+    suppressClick = false;
+    touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    clearInterval(bannerTimer);
+  }, { passive: true });
+  stage.addEventListener('touchend', e => {
+    if (touchStart && e.changedTouches.length && matchMedia('(max-width: 760px)').matches) {
+      const dx = e.changedTouches[0].clientX - touchStart.x;
+      const dy = e.changedTouches[0].clientY - touchStart.y;
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) {
+        current = (current + (dx < 0 ? 1 : courses.length - 1)) % courses.length;
+        suppressClick = true;
+        paint();
+      }
+    }
+    touchStart = null;
+    start();
+  }, { passive: true });
+  stage.addEventListener('touchcancel', () => { touchStart = null; start(); }, { passive: true });
+  stage.addEventListener('click', e => {
+    if (suppressClick) { e.preventDefault(); e.stopPropagation(); suppressClick = false; }
+  }, true);
+  const onResize = () => { if (banner.isConnected) { paint(); start(); } else window.removeEventListener('resize', onResize); };
+  window.addEventListener('resize', onResize);
   paint(); start();
 }
 
 function home() {
-  main.innerHTML = `<div class="wrap"><section class="hero"><div class="hero-copy"><div class="hero-tag">上班族進修 × 銀髮族樂學</div><h1 class="brand-headline">學得精 • 學得快 • <em>學得好</em></h1><p>零基礎也能輕鬆上手！專為上班族與樂活銀髮族打造，金牌業師 1 對 1 耐心帶練，學會實用技能，做出自己的精彩作品。</p><div class="hero-buttons"><a class="button" href="#courses">探索精選課程 <span>↗</span></a><button class="text-link" data-action="quiz">AI 學習起點小測驗 →</button></div><div class="hero-caption"><span>✓ 多元實用課程</span><span>✓ 業師耐心帶練</span><span>✓ 依自己的步調學</span></div></div>${heroArt()}</section><div class="trust-strip"><span><b>◈</b> 清楚分級，不再盲目選課</span><span><b>⌘</b> 從觀念走向真實作品</span><span><b>⚑</b> 任務闖關，看見每次進步</span><span><b>◎</b> 1 對 1，卡關有人陪</span></div><section class="section" aria-labelledby="featured-title"><div class="section-head"><div><span class="section-kicker">精選課程</span><h2 id="featured-title">下一個技能，從這堂開始</h2><p>依照興趣與程度，找到適合自己的課程。</p></div><a class="text-link" href="#courses">探索所有課程 ↗</a></div><div class="section-head"><div class="filter-row">${filters()}</div><div class="carousel-controls" aria-label="精選課程輪播"><button class="icon-button" data-action="prev-slide" aria-label="上一組精選課程">←</button><small id="slide-label"></small><button class="icon-button" data-action="next-slide" aria-label="下一組精選課程">→</button><button class="icon-button" id="carousel-pause" data-action="pause-carousel" aria-label="暫停自動輪播">Ⅱ</button></div></div><div class="course-grid" id="featured-grid"></div></section><section class="path-teaser"><div><h2>想學 AI，<br>從哪裡開始？</h2><p>6 道小題找到起點，跟著地圖輕鬆練習。</p><a class="text-link" href="#map">打開我的學習地圖 →</a></div>${teaserMap()}</section><section class="coaching-teaser"><div class="coaching-graphic" aria-hidden="true">◎</div><div><h3>遇到卡關，不用一個人硬撐。</h3><p>帶著問題來，和業師一起拆解。透過 Zoom，專注在真正的學習。</p></div><a class="button button-outline" href="#coaching">認識 1 對 1 個教 ↗</a></section></div>`;
+  main.innerHTML = `<div class="wrap"><section class="hero"><div class="hero-copy"><div class="hero-tag">上班族進修 × 銀髮族樂學</div><h1 class="brand-headline">學得精 • 學得快 • <em>學得好</em></h1><p><span class="hero-intro-line">零基礎也能輕鬆上手！專為上班族與樂活銀髮族打造，</span><span class="hero-intro-line">金牌業師1對1耐心教導，學會實用技能，做出自己獨一無二精彩的作品</span></p><div class="hero-buttons"><a class="button" href="#courses"><span class="explore-label">探索精選課程</span><span class="explore-arrow" aria-hidden="true"><img src="assets/explore-arrow.png" alt=""></span></a><button class="text-link hero-quiz-link" data-action="learning-goals">找適合我的 AI 課程<span class="quiz-arrow" aria-hidden="true"><img src="assets/quiz-arrow.png" alt=""></span></button></div><div class="hero-caption"><span>✓ 多元實用課程</span><span>✓ 業師耐心帶練</span><span>✓ 依自己的步調學</span></div></div>${heroArt()}</section><div class="trust-strip"><span><b>◈</b> 清楚分級，不再盲目選課</span><span><b>⌘</b> 從觀念走向真實作品</span><span><b>⚑</b> 任務闖關，看見每次進步</span><span><b>◎</b> 1 對 1，卡關有人陪</span></div><section class="section" aria-labelledby="featured-title"><div class="section-head"><div><span class="section-kicker">精選課程</span><h2 id="featured-title">下一個技能，從這堂開始</h2><p>依照興趣與程度，找到適合自己的課程。</p></div><a class="text-link" href="#courses">探索所有課程 ↗</a></div><div class="section-head"><div class="filter-row">${filters()}</div><div class="carousel-controls" aria-label="精選課程輪播"><button class="icon-button" data-action="prev-slide" aria-label="上一組精選課程">←</button><small id="slide-label"></small><button class="icon-button" data-action="next-slide" aria-label="下一組精選課程">→</button><button class="icon-button" id="carousel-pause" data-action="pause-carousel" aria-label="暫停自動輪播">Ⅱ</button></div></div><div class="course-grid" id="featured-grid"></div></section><section class="path-teaser"><div><h2>想學 AI，<br>從哪裡開始？</h2><p>6 道小題找到起點，跟著地圖輕鬆練習。</p><a class="text-link" href="#map">打開我的學習地圖 →</a></div>${teaserMap()}</section><section class="coaching-teaser"><div class="coaching-graphic" aria-hidden="true">◎</div><div><h3>遇到卡關，不用一個人硬撐。</h3><p>帶著問題來，和業師一起拆解。透過 Zoom，專注在真正的學習。</p></div><a class="button button-outline" href="#coaching">認識 1 對 1 個教 ↗</a></section></div>`;
   renderFeatured();
   mountCourseBanner();
+  const exploreLabel = $('.explore-label', main);
+  if (exploreLabel && 'IntersectionObserver' in window) {
+    const observer = exploreObserver = new IntersectionObserver((entries) => {
+      if (!exploreLabel.isConnected) { observer.disconnect(); return; }
+      if (entries.some(entry => entry.isIntersecting)) {
+        exploreLabel.classList.add('is-visible');
+        observer.disconnect();
+      }
+    }, { threshold: 0.7 });
+    observer.observe(exploreLabel);
+  } else if (exploreLabel) exploreLabel.classList.add('is-visible');
   const grid = $('#featured-grid');
   grid.addEventListener('mouseenter', stopCarousel);
   grid.addEventListener('focusin', stopCarousel);
@@ -144,12 +234,39 @@ function quote(id) {
 }
 
 function map() {
-  main.innerHTML = `<div class="wrap"><div class="page-heading"><span class="eyebrow">EVERY EXPERT WAS ONCE A BEGINNER</span><h1>你的 AI 升級地圖</h1><p>從新手村到開發者基地。找到適合的起點，一關一關練出真正的能力。</p></div><section class="map-hero"><div><span class="section-kicker">${state.assessment ? 'YOUR STARTING POINT' : 'NOT SURE WHERE TO START?'}</span><h2>${state.assessment ? `建議從「${stages[state.assessment.stage].name}」出發` : '不確定從哪開始？先來一場暖身。'}</h2><p>6 題情境測驗 · 約 2 分鐘 · 可以重測，也可以自由探索其他階段</p></div><button class="button" data-action="quiz">${state.assessment ? '重新測驗' : '開始起點小測驗'} ↗</button></section><div class="map-layout"><div class="journey" aria-label="學習階段">${stages.map((s, i) => `<button class="journey-node ${mapStage === i ? 'selected' : ''}" data-action="map-stage" data-stage="${i}" aria-pressed="${mapStage === i}">${stageIcon(i)}<div><span class="node-index">LEVEL ${s.number} / ${s.label}</span>${state.assessment?.stage === i ? '<span class="node-badge">推薦起點</span>' : ''}<h3>${s.name}${state.completed.includes(s.id) ? ' ✓' : ''}</h3><p>${s.description}</p></div></button>`).join('')}</div><aside><div class="panel map-detail" id="map-detail"></div><div class="xp-card"><span class="eyebrow" style="color:#c6b2da">YOUR ADVENTURE LOG</span><div class="xp-num">${experience(state.completed)} <small>XP</small></div><div class="badge-row">${stages.map((s, i) => `<span class="achievement ${state.completed.includes(s.id) ? 'earned' : ''}" title="${s.name}${state.completed.includes(s.id) ? '：已完成任務' : '：尚未完成任務'}">${symbols[i]}</span>`).join('')}</div><p>答對任務累積經驗值，同一關只獲獎一次。<br>這是學習成就，與購課權限、折抵金分開。</p></div></aside></div></div>`;
+  main.innerHTML = `<div class="wrap"><div class="page-heading"><span class="eyebrow">EVERY EXPERT WAS ONCE A BEGINNER</span><h1>你的 AI 升級地圖</h1><p>從輕鬆起步到開發創造。找到適合的起點，一步一步練出真正的能力。</p></div><section class="map-hero"><div><span class="section-kicker">${state.assessment ? 'YOUR STARTING POINT' : 'NOT SURE WHERE TO START?'}</span><h2>${state.assessment ? `建議從「${stages[state.assessment.stage].name}」出發` : '不確定從哪開始？先來一場暖身。'}</h2><p>6 題情境測驗 · 約 2 分鐘 · 可以重測，也可以自由探索其他階段</p></div><button class="button" data-action="quiz">${state.assessment ? '重新測驗' : '開始起點小測驗'} ↗</button></section><div class="map-layout"><div class="journey" aria-label="學習階段">${stages.map((s, i) => `<button class="journey-node ${mapStage === i ? 'selected' : ''}" data-action="map-stage" data-stage="${i}" aria-pressed="${mapStage === i}">${stageIcon(i)}<div><span class="node-index">LEVEL ${s.number} / ${s.label}</span>${state.assessment?.stage === i ? '<span class="node-badge">推薦起點</span>' : ''}<h3>${s.name}${state.completed.includes(s.id) ? ' ✓' : ''}</h3><p>${s.description}</p></div></button>`).join('')}</div><aside><div class="panel map-detail" id="map-detail"></div><div class="xp-card"><span class="eyebrow" style="color:#c6b2da">YOUR ADVENTURE LOG</span><div class="xp-num">${experience(state.completed)} <small>XP</small></div><div class="badge-row">${stages.map((s, i) => `<span class="achievement ${state.completed.includes(s.id) ? 'earned' : ''}" title="${s.name}${state.completed.includes(s.id) ? '：已完成任務' : '：尚未完成任務'}">${symbols[i]}</span>`).join('')}</div><p>答對任務累積經驗值，同一關只獲獎一次。<br>這是學習成就，與購課權限、折抵金分開。</p></div></aside></div></div>`;
   mapDetail();
 }
 function mapDetail() {
   const s = stages[mapStage], c = courseById(s.courseId), done = state.completed.includes(s.id);
   $('#map-detail').innerHTML = `${stageIcon(mapStage)}<span class="section-kicker">${s.skill}</span><h3>${s.name}</h3><p>${s.description}</p><ul>${c.outcomes.map(t => `<li>${escape(t)}</li>`).join('')}</ul><button class="button button-outline" data-action="quest" data-stage="${mapStage}">${done ? '再次練習' : `挑戰暖身關卡 ＋${s.xp} XP`} ↗</button><br>${c.published ? `<a class="text-link" href="#course/${c.id}">推薦課程：${escape(c.category)} →</a>` : '<p class="muted">對應課程準備中，可先挑戰暖身任務。</p>'}`;
+}
+const learningGoals = [
+  { id: 'ai-starter', label: '日常與工作中使用 AI', detail: '從提問、整理資訊與查核回答開始' },
+  { id: 'ai-foundations', label: '理解 AI 的原理', detail: '了解模型、資料與 AI 的限制' },
+  { id: 'ai-workflows', label: '讓工作流程更有效率', detail: '學習運用工具與自動化流程' },
+  { id: 'ai-developer', label: '開發 AI 工具或應用', detail: '用程式與 AI 技術打造作品' }
+];
+let selectedLearningGoal = null;
+function chooseLearningGoal() {
+  stopCarousel();
+  selectedLearningGoal = null;
+  openDialog(`<span class="section-kicker">找到適合你的課程</span><h2 id="modal-title" class="modal-heading">你想學什麼？</h2><p class="modal-subtitle">先選最有興趣的方向，接著告訴我們你的經驗。</p><div class="quiz-options">${learningGoals.map(goal => `<button class="quiz-option goal-option" data-action="choose-learning-goal" data-id="${goal.id}"><span><strong>${goal.label}</strong><small>${goal.detail}</small></span></button>`).join('')}</div><div class="modal-actions"><button class="text-link" data-action="quiz">還不知道從哪開始？做小測驗 →</button><a class="text-link" href="#courses" data-action="close-modal">瀏覽所有課程 →</a></div>`);
+}
+function chooseLearningExperience(id) {
+  selectedLearningGoal = learningGoals.find(goal => goal.id === id);
+  if (!selectedLearningGoal) return;
+  openDialog(`<span class="section-kicker">你想學：${escape(selectedLearningGoal.label)}</span><h2 id="modal-title" class="modal-heading">你目前的經驗是？</h2><p class="modal-subtitle">選最接近目前狀況的選項即可，不是考試。</p><div class="quiz-options"><button class="quiz-option" data-action="recommend-learning" data-level="beginner">剛開始接觸，希望有人帶著從基礎學起</button><button class="quiz-option" data-action="recommend-learning" data-level="experienced">已有一些相關經驗，想往這個方向深入</button></div><div class="modal-actions"><button class="button button-outline" data-action="learning-goals">← 重新選擇方向</button><button class="text-link" data-action="quiz">不確定程度？做小測驗 →</button></div>`);
+}
+function recommendLearning(level) {
+  if (!selectedLearningGoal || !['beginner', 'experienced'].includes(level)) return;
+  const goal = selectedLearningGoal;
+  const target = courseById(goal.id);
+  const beginner = courseById('ai-starter');
+  const recommended = level === 'beginner' && beginner?.published ? beginner : target;
+  const available = recommended?.published;
+  const alternative = target?.published && target.id !== recommended?.id ? target : null;
+  openDialog(`<span class="section-kicker">依你的興趣與經驗推薦</span><h2 id="modal-title" class="modal-heading">${available ? '可以先從這堂課開始' : '這個方向的課程準備中'}</h2><p class="modal-subtitle">你想學「${escape(goal.label)}」，${level === 'beginner' ? '希望從基礎開始' : '已有一些相關經驗'}。這是初步建議，你可以自由選擇其他課程。</p>${available ? `<div class="success-box"><strong>${escape(recommended.title)}</strong><p>${escape(recommended.subtitle)}</p><a class="text-link" href="#course/${escape(recommended.id)}" data-action="close-modal">查看推薦課程 →</a></div>` : '<p>目前沒有可推薦的上架課程，歡迎先瀏覽其他課程。</p>'}${alternative ? `<p class="note">有興趣時也可以看看：<a href="#course/${escape(alternative.id)}" data-action="close-modal">${escape(alternative.title)} →</a></p>` : ''}<div class="modal-actions"><button class="button button-outline" data-action="learning-goals">重新選擇</button><a class="text-link" href="#courses" data-action="close-modal">瀏覽所有課程 →</a></div>`);
 }
 function startQuiz() { stopCarousel(); quizAnswers = []; quizIndex = 0; quizQuestion(); }
 function quizQuestion() {
@@ -160,7 +277,7 @@ async function quizResult() {
   const result = assess(quizAnswers);
   if (account) { try { await request('/api/learning/assessment', { method: 'POST', data: { answers: quizAnswers } }); } catch (error) { toast(`測驗未同步：${error.message}`); return; } }
   state.assessment = result; state.answers = [...quizAnswers]; mapStage = result.stage; save();
-  openDialog(`<span class="section-kicker">YOUR JOURNEY STARTS HERE</span><h2 id="modal-title" class="modal-heading">從「${stages[result.stage].name}」出發，<br>剛剛好。</h2><p class="modal-subtitle">這次答對 ${result.correct} / ${result.total} 題。依最早出現的基礎缺口安排起點；這不是證照評量，也不限制你選其他課程。</p><div class="result-bars">${stages.map((s, i) => `<div><span>${s.skill}</span><div class="progress-track"><span style="width:${result.mastery[i] * 100}%"></span></div><span>${result.scores[i]}/${result.totals[i]}</span></div>`).join('')}</div><div class="success-box">下一步：${stages[result.stage].description}</div><div class="modal-actions"><button class="button" data-action="quiz-go-map">打開我的學習地圖 ↗</button><button class="text-link" data-action="quiz">重新測驗</button></div>`);
+  openDialog(`<span class="section-kicker">YOUR JOURNEY STARTS HERE</span><h2 id="modal-title" class="modal-heading">你已完成小測驗！</h2><p class="modal-subtitle">這次答對 ${result.correct} / ${result.total} 題。這些題目只能作為初步參考，不能完整代表你的能力；接下來選擇你想學的方向，我們再提供課程建議。</p><div class="result-bars">${stages.map((s, i) => `<div><span>${s.skill}</span><div class="progress-track"><span style="width:${result.mastery[i] * 100}%"></span></div><span>${result.scores[i]}/${result.totals[i]}</span></div>`).join('')}</div><div class="modal-actions"><button class="button" data-action="learning-goals">選擇我想學的方向 ↗</button><button class="text-link" data-action="quiz-go-map">查看學習地圖</button><button class="text-link" data-action="quiz">重新測驗</button></div>`);
 }
 function quest(index) {
   const q = quests[index]; if (!q) return;
@@ -258,6 +375,7 @@ function instructor() {
   main.innerHTML = `<div class="wrap"><div class="page-heading"><span class="eyebrow">INSTRUCTOR WORKSPACE</span><h1>${escape(account.name)}老師，您好。</h1><p>這裡是你的講師專區。</p></div><div class="two-col"><section class="panel"><h3>我的個教預約</h3><div class="empty">尚無可顯示的預約。<br>個教預約同步與通知將於下一階段開放。</div></section><section class="panel"><h3>帳號資訊</h3><p>${escape(account.email)}</p><span class="pill">${roleLabel(account.role)}</span><p class="field-hint">後續只顯示分配給你的學員與時段。</p><button class="button button-outline" data-action="logout">登出</button></section></div></div>`;
 }
 async function route() {
+  exploreObserver?.disconnect();
   const version = ++routeVersion;
   clearInterval(bannerTimer);
   const oldVideo = $('#learning-video'); if (oldVideo) oldVideo.pause();
@@ -295,6 +413,9 @@ document.addEventListener('click', async e => {
     return;
   }
   if (a === 'quiz') startQuiz();
+  if (a === 'learning-goals') chooseLearningGoal();
+  if (a === 'choose-learning-goal') chooseLearningExperience(id);
+  if (a === 'recommend-learning') recommendLearning(button.dataset.level);
   if (a === 'favorite') { if(!account){toast('請先登入後追蹤課程。');return;}button.disabled=true;try{const data=await request('/api/favorites',{method:'POST',data:{courseId:id,selected:!favoriteIds.has(id)}});favoriteIds=new Set(data.favorites);if($('#featured-grid'))renderFeatured();else if($('#catalog-grid'))renderCatalog();}catch(error){toast(error.message);button.disabled=false;}return; }
   if (a === 'close-modal') closeDialog();
   if (a === 'filter') { filter = button.dataset.filter; carouselIndex = 0; $$('[data-action="filter"]').forEach(b => { b.classList.toggle('active', b.dataset.filter === filter); b.setAttribute('aria-pressed', String(b.dataset.filter === filter)); }); if ($('#featured-grid')) renderFeatured(); else renderCatalog(); }
@@ -335,5 +456,28 @@ Promise.allSettled([loadCatalog(), refreshSession()]).then(async results => { au
 window.addEventListener('focus', async () => { const previous = account?.id; await refreshSession(); authReady = true; activateAccountDrafts(); if (previous !== account?.id) route(); });
 
 window.addEventListener('resize', () => { if (document.querySelector('#featured-grid')) renderFeatured(); });
+
+// 在每張卡片使用同一組視窗座標，讓相鄰卡片也能接收到游標附近的光。
+let spotlightFrame = 0, spotlightPointer = null;
+document.addEventListener('pointermove', event => {
+  if (event.pointerType !== 'mouse' || !matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  spotlightPointer = { x: event.clientX, y: event.clientY };
+  if (spotlightFrame) return;
+  spotlightFrame = requestAnimationFrame(() => {
+    spotlightFrame = 0;
+    $$('.course-card').forEach(card => {
+      const rect = card.getBoundingClientRect();
+      const x = spotlightPointer.x - rect.left, y = spotlightPointer.y - rect.top;
+      const dx = Math.max(rect.left - spotlightPointer.x, 0, spotlightPointer.x - rect.right);
+      const dy = Math.max(rect.top - spotlightPointer.y, 0, spotlightPointer.y - rect.bottom);
+      card.style.setProperty('--spot-x', `${x}px`);
+      card.style.setProperty('--spot-y', `${y}px`);
+      card.classList.toggle('spotlight-active', Math.hypot(dx, dy) < 180);
+    });
+  });
+}, { passive: true });
+document.addEventListener('pointerout', event => {
+  if (!event.relatedTarget) $$('.course-card.spotlight-active').forEach(card => card.classList.remove('spotlight-active'));
+});
 
 $('.social-message-close')?.addEventListener('click', () => { $('#social-message').hidden = true; });

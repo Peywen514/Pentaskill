@@ -1,0 +1,8 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pentaskill-admin-gateway",
+  "main": "server/admin-gateway.mjs",
+  "account_id": "5f00941cee2974d2bad768fc2bd8294c",
+  "compatibility_date": "2026-10-23",
+  "workers_dev": true
+}

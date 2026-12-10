@@ -1,5 +1,5 @@
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const stages=['AI 新手','理論基礎','進階實作','開發者'];
+const stages=['輕鬆起步','觀念打底','實戰應用','開發創造'];
 export async function mountCloudAdmin(main, request, reloadPublic) {
   main.innerHTML='<div class="wrap"><div class="page-heading"><h1>課程管理</h1><p>管理課程、分類與首頁精選。</p><a class="button button-outline" href="#members">會員與權限管理</a></div><p role="status" id="admin-status">正在載入課程…</p><div id="admin-content"></div></div>';
   const status=main.querySelector('#admin-status'),root=main.querySelector('#admin-content');let data;
