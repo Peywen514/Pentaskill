@@ -16,6 +16,8 @@ export async function workerApi(request,store,env={}) {
   const json=(status,data,headers={})=>new Response(JSON.stringify(data),{status,headers:{...securityHeaders,'Content-Type':'application/json; charset=utf-8',...headers}});
   const learning=new LearningStore(store.db);
   try {
+    // Opt-in cutover switch; absent by default. Deny the entire legacy namespace.
+    if(env.LEGACY_ADMIN_DISABLED==='true' && (url.pathname==='/api/admin' || url.pathname.startsWith('/api/admin/'))) return json(404,{error:'找不到這個服務'});
     if(request.method==='POST' && url.pathname==='/api/payments/ecpay/notify'){
       if(!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/x-www-form-urlencoded'))throw new AuthError('付款通知格式不正確',415);
       const reader=request.body?.getReader(),chunks=[];let size=0;if(reader)for(;;){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();throw new AuthError('付款通知過大',413)}chunks.push(value)}

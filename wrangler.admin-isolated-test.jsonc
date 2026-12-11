@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pentaskill-admin-isolated-test-20261211",
+  "main": "server/admin-isolated.mjs",
+  "account_id": "5f00941cee2974d2bad768fc2bd8294c",
+  "compatibility_date": "2026-10-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "pentaskill-admin-isolated-test-20261211",
+    "database_id": "fce8eebe-7217-484b-b851-fad0334b3a4a"
+  }]
+}
