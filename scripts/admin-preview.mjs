@@ -10,14 +10,20 @@ const insert = sqlite.prepare('INSERT INTO users(id,email,name,password_hash,rol
 insert.run('preview-admin','admin@example.test','測試管理員','not-a-password','admin',1,Date.now());
 insert.run('preview-student','student@example.test','測試學員','not-a-password','student',1,Date.now());
 insert.run('preview-instructor','teacher@example.test','測試講師','not-a-password','instructor',1,Date.now());
-const db = {prepare(sql){return {values:[],bind(...v){this.values=v;return this},async first(){return sqlite.prepare(sql).get(...this.values)??null},async all(){return {results:sqlite.prepare(sql).all(...this.values)}}}},async batch(statements){return Promise.all(statements.map(s=>s.all()))}};
-const env = {DB:db,ADMIN_EMAIL:'admin@example.test',ADMIN_ACCESS_AUD:'local-preview'};
-const ctx = {access:{aud:'local-preview',getIdentity:async()=>({email:'admin@example.test'})}};
+const db = {prepare(sql){return {values:[],bind(...v){this.values=v;return this},async first(){return sqlite.prepare(sql).get(...this.values)??null},execute(){return {results:sqlite.prepare(sql).all(...this.values)}},async all(){return this.execute()}}},async batch(statements){sqlite.exec('BEGIN');try{const results=statements.map(statement=>statement.execute());sqlite.exec('COMMIT');return results}catch(error){sqlite.exec('ROLLBACK');throw error}}};
+const previewRole=process.env.PENTASKILL_PREVIEW_ROLE??'admin';
+if(!['admin','instructor'].includes(previewRole))throw Error('PENTASKILL_PREVIEW_ROLE must be admin or instructor');
+const env = {DB:db,ADMIN_EMAIL:'admin@example.test',ADMIN_ACCESS_AUD:'local-preview',ADMIN_ORIGIN:'http://127.0.0.1:4175',INSTRUCTOR_ENABLED:'true',INSTRUCTOR_REVISION_KEY:'local-preview-only-0123456789abcdef'};
+const ctx = {access:{aud:'local-preview',getIdentity:async()=>({email:previewRole==='admin'?'admin@example.test':'teacher@example.test'})}};
 const port=4175;
 createServer(async (req,res)=>{
-  if (req.headers.host !== `127.0.0.1:${port}` || req.method !== 'GET') {res.writeHead(403);res.end('Forbidden');return}
+  if (req.headers.host !== `127.0.0.1:${port}` || !['GET','POST'].includes(req.method)) {res.writeHead(403);res.end('Forbidden');return}
   try {
-    const response=await isolatedAdmin(new Request(`http://127.0.0.1:${port}${req.url}`,{method:'GET'}),env,ctx);
+    const chunks=[];let size=0;
+    for await (const chunk of req) {size+=chunk.length;if(size>32768){res.writeHead(413);res.end('Too large');return}chunks.push(chunk)}
+    const options={method:req.method,headers:req.headers};
+    if(req.method==='POST') options.body=Buffer.concat(chunks);
+    const response=await isolatedAdmin(new Request(`http://127.0.0.1:${port}${req.url}`,options),env,ctx);
     res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));
   } catch {res.writeHead(500);res.end('Preview error')}
-}).listen(port,'127.0.0.1',()=>console.log(`Local test only: http://127.0.0.1:${port}/`));
+}).listen(port,'127.0.0.1',()=>console.log(`Local test only (${previewRole}): http://127.0.0.1:${port}/`));
