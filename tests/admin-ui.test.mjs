@@ -50,7 +50,7 @@ test('課程儲存期間拒絕重複送出與切換表單',async()=>{
   const event={currentTarget:form,preventDefault(){}};
   const pending=form.submit(event);
   await form.submit(event);node('new-course').click();node('cancel-edit').click();
-  assert.equal(posts,1);assert.deepEqual(sent.details,{description:'課程介紹',lessons:3});assert.equal(resets,0);assert.ok(controls.every(control=>control.disabled));
+  assert.equal(posts,1);assert.deepEqual(sent.details,{description:'課程介紹'});assert.equal(resets,0);assert.ok(controls.every(control=>control.disabled));
   resolveWrite();await pending;
   assert.equal(resets,1);assert.ok(controls.every(control=>!control.disabled));
   assert.equal(node('catalog-message').textContent,'課程已儲存。');
@@ -136,12 +136,12 @@ test('課程編輯僅提交使用者修改過的詳細欄位',async()=>{
   let sequence=0;vm.runInNewContext(js,{document:{getElementById:node,createElement:make},fetch,URLSearchParams,Intl,confirm:()=>true,crypto:{randomUUID:()=>`test-id-${++sequence}`}});
   await new Promise(resolve=>setImmediate(resolve));await node('courses').children[0].children[4].children[0].click();
   assert.equal(controls.subtitle.value,'原副標');assert.equal(controls.description.value,'原介紹');
-  controls.description.value='新介紹';node('add-chapter').click();
+  controls.description.value='新介紹';node('add-unit').click();
   let chapter=node('course-outline').children[0],chapterTitle=chapter.children[0].children[0];chapterTitle.value='第一章';chapterTitle.input();await chapter.children[1].click();
   chapter=node('course-outline').children[0];const unitTitle=chapter.children[1].children[0];unitTitle.value='第一單元';unitTitle.input();
   await form.submit({currentTarget:form,preventDefault(){}});
   assert.deepEqual(sent.details,{description:'新介紹'});
-  assert.deepEqual(sent.outline,[{id:'test-id-1',title:'第一章',units:[{id:'test-id-2',title:'第一單元'}]}]);
+  assert.deepEqual(sent.outline,[{id:'test-id-1',title:'第一章',chapters:[{id:'test-id-2',title:'第一單元'}]}]);
 });
 
 test('管理員可明確指派既有課程給啟用講師',async()=>{

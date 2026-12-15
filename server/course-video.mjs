@@ -1,0 +1,46 @@
+import { AuthError } from './auth-core.mjs';
+
+const validId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(value);
+function checkEnabled(env){if(env.COURSE_VIDEO_ENABLED!=='true'||!env.STREAM || typeof env.STREAM.video!=='function')throw new AuthError('課程影片尚未開放',503)}
+async function requireAccess(db,user,courseId){
+  const access=await db.prepare('SELECT 1 AS found FROM course_entitlements WHERE user_id=? AND course_id=? AND revoked_at IS NULL UNION ALL SELECT 1 AS found FROM payment_entitlements WHERE user_id=? AND course_id=? AND revoked_at IS NULL LIMIT 1').bind(user.id,courseId,user.id,courseId).first();
+  if(!access)throw new AuthError('尚未取得課程觀看權限',403);
+}
+// Disabled unless explicitly configured; do not expose provider IDs in catalog data.
+export async function authorizeVideo(db,user,courseId,chapterId,env,now=Date.now()) {
+  checkEnabled(env);
+  if(!validId(courseId)||!validId(chapterId))throw new AuthError('課程或章節不正確');
+  await requireAccess(db,user,courseId);
+  const row=await db.prepare('SELECT c.data,v.stream_video_id FROM courses c JOIN course_videos v ON v.course_id=c.id WHERE c.id=? AND v.chapter_id=?').bind(courseId,chapterId).first();
+  if(!row)throw new AuthError('影片尚未提供',404);
+  const data=JSON.parse(row.data);
+  if(!Array.isArray(data.courseUnits)||!data.courseUnits.some(unit=>Array.isArray(unit?.chapters)&&unit.chapters.some(chapter=>chapter?.id===chapterId)))throw new AuthError('影片尚未提供',404);
+  if(!/^[a-f0-9]{32}$/i.test(row.stream_video_id))throw new AuthError('影片設定不正確',503);
+  const video=env.STREAM.video(row.stream_video_id),details=await video.details();
+  if(details.requireSignedURLs!==true||details.readyToStream!==true)throw new AuthError('影片尚未準備完成',503);
+  const expiresAt=Math.floor(now/1000)+900;
+  const token=await video.generateToken({expiresAt,downloadable:false});
+  if(typeof token!=='string'||!token)throw new AuthError('影片暫時無法播放',503);
+  return {token,expiresAt};
+}
+
+export async function courseVideoDuration(db,user,courseId,env){
+  checkEnabled(env);if(!validId(courseId))throw new AuthError('課程不正確');
+  await requireAccess(db,user,courseId);
+  const course=await db.prepare('SELECT data FROM courses WHERE id=?').bind(courseId).first();
+  if(!course)throw new AuthError('課程不存在',404);
+  const data=JSON.parse(course.data);
+  if(!Array.isArray(data.courseUnits))return {durationSeconds:null};
+  const ids=new Set();
+  for(const unit of data.courseUnits){if(!Array.isArray(unit?.chapters))return {durationSeconds:null};for(const chapter of unit.chapters){if(!validId(chapter?.id)||ids.has(chapter.id))return {durationSeconds:null};ids.add(chapter.id)}}
+  if(ids.size>100)return {durationSeconds:null};
+  const rows=await db.prepare('SELECT chapter_id,stream_video_id FROM course_videos WHERE course_id=?').bind(courseId).all();
+  const videos=rows.results.filter(row=>ids.has(row.chapter_id));
+  if(!videos.length||videos.some(row=>!/^[a-f0-9]{32}$/i.test(row.stream_video_id)))return {durationSeconds:null};
+  let total=0;
+  for(let index=0;index<videos.length;index+=5){
+    const details=await Promise.all(videos.slice(index,index+5).map(row=>env.STREAM.video(row.stream_video_id).details()));
+    for(const video of details){if(video.requireSignedURLs!==true||!Number.isFinite(video.duration)||video.duration<0)return {durationSeconds:null};total+=video.duration}
+  }
+  return {durationSeconds:Math.ceil(total)};
+}

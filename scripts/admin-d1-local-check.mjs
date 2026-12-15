@@ -4,11 +4,12 @@ import { readFileSync } from 'node:fs';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { isolatedAdmin } from '../server/admin-isolated.mjs';
 import { D1AuthStore } from '../server/d1-store.mjs';
+import { authorizeVideo, courseVideoDuration } from '../server/course-video.mjs';
 
 const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("ok")}}',compatibilityDate:'2026-10-23',d1Databases:['DB']}));
 try {
   const db=await mf.getD1Database('DB');
-  for(const name of ['0001_members.sql','0002_learning.sql','0003_initial_catalog.sql']) {
+  for(const name of ['0001_members.sql','0002_learning.sql','0003_initial_catalog.sql','0004_ecpay_orders.sql','0006_course_videos.sql']) {
     const sql=readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8').replace(/^\s*--.*$/gm,'');
     for(const statement of sql.split(';').map(s=>s.trim()).filter(Boolean)) await db.prepare(statement).run();
   }
@@ -22,10 +23,10 @@ try {
   const get=async path=>{const res=await isolatedAdmin(request(path),env,ctx);assert.equal(res.status,200);return res.json()};
   const post=async(path,body)=>isolatedAdmin(request(path,body),env,ctx);
   const course=(await get('/api/catalog')).courses[0];
-  const outline=[{id:'chapter-test',title:'Test chapter',units:[{id:'unit-test',title:'Test unit'}]}];
+  const outline=[{id:'unit-test',title:'Test unit',chapters:[{id:'chapter-test',title:'Test chapter'}]}];
   assert.equal((await post('/api/course',{...course,title:'Local D1 course',details:{description:'Local D1 description',lessons:4},outline})).status,200);
   const savedCourse=JSON.parse((await db.prepare('SELECT data FROM courses WHERE id=?').bind(course.id).first()).data);
-  assert.equal(savedCourse.description,'Local D1 description');assert.equal(savedCourse.lessons,4);assert.equal(savedCourse.subtitle,course.subtitle);assert.deepEqual(savedCourse.chapters,outline);
+  assert.equal(savedCourse.description,'Local D1 description');assert.equal(savedCourse.lessons,1);assert.equal(savedCourse.subtitle,course.subtitle);assert.deepEqual(savedCourse.courseUnits,outline);
   assert.equal((await post('/api/course',{...course,title:'Stale D1 course'})).status,409);
   assert.equal((await post('/api/role',{userId:'student',role:'instructor',expectedRole:'student'})).status,200);
   assert.equal((await post('/api/role',{userId:'student',role:'instructor',expectedRole:'student'})).status,409);
@@ -116,5 +117,27 @@ try {
   assert.equal((await isolatedAdmin(request('/api/instructor/course',{...teacherCourse,title:'Denied instructor creation'}),{...teacherEnv,DB:racingDb},teacherCtx)).status,403);
   assert.equal((await db.prepare("SELECT count(*) AS n FROM courses WHERE json_extract(data,'$.title')='Denied instructor creation'").first()).n,0);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM admin_audit').first()).n,auditCount);
-  console.log('Local D1: course and role updates, stale conflicts, session revocation and audit passed.');
+  await db.prepare("UPDATE users SET active=1 WHERE id='owner'").run();
+  const videoCourse=(await get('/api/catalog')).courses.find(c=>c.id===course.id);
+  const mockStream={createDirectUpload:async options=>{assert.equal(options.requireSignedURLs,true);return {id:'0123456789abcdef0123456789abcdef',uploadURL:'https://upload.videodelivery.net/synthetic'}},video:()=>({details:async()=>({requireSignedURLs:true,readyToStream:true,duration:93.4}),generateToken:async()=> 'synthetic-token'})};
+  const videoEnv={...env,STREAM:mockStream,COURSE_VIDEO_ADMIN_ENABLED:'true',COURSE_VIDEO_ENABLED:'true',COURSE_VIDEO_MAX_DURATION_SECONDS:'3600'};
+  const bind={courseId:course.id,chapterId:'chapter-test',videoId:'0123456789abcdef0123456789abcdef',revision:videoCourse.revision};
+  assert.equal((await isolatedAdmin(request('/api/course-video/upload',{courseId:course.id,chapterId:bind.chapterId,revision:bind.revision,fileSize:1024}),videoEnv,ctx)).status,200);
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM admin_audit WHERE action='course.video-upload-prepare'").first()).n,1);
+  const originalFetch=globalThis.fetch;
+  try {
+    globalThis.fetch=async(_url,options)=>{assert.equal(options.headers['Upload-Length'],'900000000');assert.match(options.headers['Upload-Metadata'],/requiresignedurls/);return new Response(null,{status:201,headers:{Location:'https://upload.videodelivery.net/synthetic-tus','stream-media-id':bind.videoId}})};
+    const tusEnv={...videoEnv,CLOUDFLARE_STREAM_ACCOUNT_ID:'0123456789abcdef0123456789abcdef',CLOUDFLARE_STREAM_API_TOKEN:'synthetic-token'};
+    const tusRequest=request('/api/course-video/upload',{courseId:course.id,chapterId:bind.chapterId,revision:bind.revision,fileSize:900000000,protocol:'tus'});
+    const tusResponse=await isolatedAdmin(tusRequest,tusEnv,ctx);assert.equal(tusResponse.status,200);assert.equal((await tusResponse.json()).videoId,bind.videoId);
+  } finally {globalThis.fetch=originalFetch}
+  assert.equal((await isolatedAdmin(request('/api/course-video/bind',bind),videoEnv,ctx)).status,200);
+  assert.equal((await isolatedAdmin(request('/api/course-video/bind',bind),videoEnv,ctx)).status,409);
+  await db.prepare('INSERT INTO course_entitlements(user_id,course_id,granted_by,granted_at,reason) VALUES (?,?,?,?,?)').bind('student',course.id,'owner',Date.now(),'local test').run();
+  assert.equal((await authorizeVideo(db,{id:'student'},course.id,'chapter-test',videoEnv)).token,'synthetic-token');
+  assert.deepEqual(await courseVideoDuration(db,{id:'student'},course.id,videoEnv),{durationSeconds:94});
+  await db.prepare('UPDATE course_entitlements SET revoked_at=? WHERE user_id=? AND course_id=?').bind(Date.now(),'student',course.id).run();
+  await assert.rejects(authorizeVideo(db,{id:'student'},course.id,'chapter-test',videoEnv),error=>error.status===403);
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM admin_audit WHERE action='course.video-bind'").first()).n,1);
+  console.log('Local D1: course, role, audit, video binding and viewing authorization passed.');
 } finally {await mf.dispose()}

@@ -8,7 +8,7 @@ import worker,{workerApi} from '../server/worker.mjs';
 import { checkMacValue, createCheckout, acceptNotification } from '../server/ecpay.mjs';
 
 function fixture(){
-  const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');for(const name of ['0001_members.sql','0002_learning.sql','0003_initial_catalog.sql','0004_ecpay_orders.sql','0005_course_favorites.sql'])sqlite.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+  const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');for(const name of ['0001_members.sql','0002_learning.sql','0003_initial_catalog.sql','0004_ecpay_orders.sql','0005_course_favorites.sql','0006_course_videos.sql'])sqlite.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
   const db={prepare(sql){return {values:[],bind(...values){this.values=values;return this;},async first(){return sqlite.prepare(sql).get(...this.values)??null;},async all(){return {results:sqlite.prepare(sql).all(...this.values),success:true};},async run(){sqlite.prepare(sql).run(...this.values);return {results:[],success:true};}};},async batch(statements){sqlite.exec('BEGIN');try{const result=[];for(const s of statements){try{result.push(await s.all());}catch{result.push(await s.run());}}sqlite.exec('COMMIT');return result;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};
   return {sqlite,db,store:new D1AuthStore(db)};
 }
@@ -35,6 +35,15 @@ test('綠界僅在真實成功且驗簽金額正確時開通，重複通知不�
     await assert.rejects(createCheckout(db,user,'ai-starter',{}));
     const checkout=await createCheckout(db,user,'ai-starter',env);assert.equal(checkout.fields.TotalAmount,'1680');
     const token=await store.createSession(user.id);
+    const ordersRequest=cookie=>new Request('https://staging.example/api/payments/orders',{headers:{Cookie:cookie}});
+    const buyerCookie='__Host-pentaskill_session='+token;
+    assert.equal((await workerApi(ordersRequest(''),store,env)).status,401);
+    assert.equal((await workerApi(ordersRequest(buyerCookie),store,{})).status,503);
+    let orders=await (await workerApi(ordersRequest(buyerCookie),store,env)).json();
+    assert.equal(orders.orders.length,1);assert.equal(orders.orders[0].status,'pending');assert.equal(orders.orders[0].active,false);
+    const other=await store.createUser({email:'other-buyer@example.test',name:'另一學員',password:'testpassword8'});
+    const otherToken=await store.createSession(other.id);
+    assert.deepEqual((await (await workerApi(ordersRequest('__Host-pentaskill_session='+otherToken),store,env)).json()).orders,[]);
     const paymentRequest=(cookie,origin)=>new Request('https://staging.example/api/payments/ecpay/checkout',{method:'POST',headers:{Cookie:cookie,Origin:origin,'Content-Type':'application/json','X-PentaSkill-Client':'web'},body:JSON.stringify({courseId:'ai-starter'})});
     assert.equal((await workerApi(paymentRequest('','https://staging.example'),store,env)).status,401);
     assert.equal((await workerApi(paymentRequest('__Host-pentaskill_session='+token,'https://evil.example'),store,env)).status,403);
@@ -52,8 +61,84 @@ test('綠界僅在真實成功且驗簽金額正確時開通，重複通知不�
     assert.equal((await acceptNotification(db,sign(payload),env)).paid,true);
     assert.equal((await acceptNotification(db,sign(payload),env)).paid,true);
     assert.equal(sqlite.prepare('SELECT count(*) AS n FROM payment_entitlements').get().n,1);
+    orders=await (await workerApi(ordersRequest(buyerCookie),store,env)).json();assert.equal(orders.orders[0].status,'paid');assert.equal(orders.orders[0].active,true);
+    const courseData=JSON.parse(sqlite.prepare("SELECT data FROM courses WHERE id='ai-starter'").get().data);
+    courseData.courseUnits=[{id:'unit-paid',title:'單元',chapters:[{id:'chapter-paid',title:'章節'}]}];
+    sqlite.prepare("UPDATE courses SET data=? WHERE id='ai-starter'").run(JSON.stringify(courseData));
+    sqlite.prepare('INSERT INTO course_videos(course_id,chapter_id,stream_video_id) VALUES (?,?,?)').run('ai-starter','chapter-paid','0123456789abcdef0123456789abcdef');
+    const videoEnv={...env,COURSE_VIDEO_ENABLED:'true',STREAM:{video:()=>({details:async()=>({requireSignedURLs:true,readyToStream:true}),generateToken:async()=> 'synthetic-token'})}};
+    const videoRequest=cookie=>new Request('https://staging.example/api/course-video',{method:'POST',headers:{Cookie:cookie,Origin:'https://staging.example','Content-Type':'application/json','X-PentaSkill-Client':'web'},body:JSON.stringify({courseId:'ai-starter',chapterId:'chapter-paid'})});
+    assert.equal((await workerApi(videoRequest(buyerCookie),store,videoEnv)).status,200);
+    assert.equal((await workerApi(videoRequest('__Host-pentaskill_session='+otherToken),store,videoEnv)).status,403);
+    sqlite.prepare('UPDATE payment_entitlements SET revoked_at=? WHERE user_id=?').run(Date.now(),user.id);
+    orders=await (await workerApi(ordersRequest(buyerCookie),store,env)).json();assert.equal(orders.orders[0].status,'paid');assert.equal(orders.orders[0].active,false);
+    assert.equal((await workerApi(videoRequest(buyerCookie),store,videoEnv)).status,403);
+    sqlite.prepare('UPDATE payment_entitlements SET revoked_at=NULL WHERE user_id=?').run(user.id);
+    const myCourses=await workerApi(new Request('https://staging.example/api/my-courses',{headers:{Cookie:'__Host-pentaskill_session='+token}}),store,env);
+    assert.ok((await myCourses.json()).courses.some(course=>course.id==='ai-starter'));
     await assert.rejects(acceptNotification(db,sign({...payload,TradeNo:'24010100000002'}),env));
     await assert.rejects(createCheckout(db,user,'ai-starter',env));
+  }finally{sqlite.close()}
+});
+
+test('付款通知競爭時不將不同交易編號誤認為成功',async()=>{
+  const {store,sqlite,db}=fixture();try{
+    const user=await store.createUser({email:'race@example.test',name:'測試學員',password:'testpassword8'});
+    const env={ECPAY_MODE:'stage',ECPAY_MERCHANT_ID:'3002607',ECPAY_HASH_KEY:'pwFHCqoQZGmho4w6',ECPAY_HASH_IV:'EkRm7iFT261dpevs',ECPAY_SITE_ORIGIN:'https://staging.example'};
+    const checkout=await createCheckout(db,user,'ai-starter',env);
+    const payload={MerchantID:env.ECPAY_MERCHANT_ID,MerchantTradeNo:checkout.merchantTradeNo,TradeNo:'LosingTrade',TradeAmt:'1680',RtnCode:'1',SimulatePaid:'0'};
+    payload.CheckMacValue=checkMacValue(payload,env.ECPAY_HASH_KEY,env.ECPAY_HASH_IV);
+    const racingDb={prepare:sql=>db.prepare(sql),async batch(statements){
+      sqlite.prepare("UPDATE payment_orders SET status='paid',ecpay_trade_no='WinningTrade',paid_at=? WHERE merchant_trade_no=?").run(Date.now(),checkout.merchantTradeNo);
+      return db.batch(statements);
+    }};
+    await assert.rejects(acceptNotification(racingDb,payload,env),error=>error.status===409);
+    assert.equal(sqlite.prepare('SELECT count(*) AS n FROM payment_entitlements').get().n,0);
+  }finally{sqlite.close()}
+});
+
+test('課程影片只對有權限會員核發短效憑證，且拒絕公開影片',async()=>{
+  const {store,sqlite}=fixture();try{
+    const admin=await store.createUser({email:'admin-video@example.test',name:'管理員',password:'testpassword8'},'admin');
+    const buyer=await store.createUser({email:'buyer-video@example.test',name:'購課學員',password:'testpassword8'});
+    const other=await store.createUser({email:'other-video@example.test',name:'其他學員',password:'testpassword8'});
+    const token=await store.createSession(buyer.id),otherToken=await store.createSession(other.id);
+    const row=sqlite.prepare("SELECT data FROM courses WHERE id='ai-starter'").get(),data=JSON.parse(row.data);
+    data.courseUnits=[{id:'unit-1',title:'單元',chapters:[{id:'chapter-1',title:'章節'}]}];
+    sqlite.prepare("UPDATE courses SET data=? WHERE id='ai-starter'").run(JSON.stringify(data));
+    sqlite.prepare('INSERT INTO course_videos(course_id,chapter_id,stream_video_id) VALUES (?,?,?)').run('ai-starter','chapter-1','0123456789abcdef0123456789abcdef');
+    sqlite.prepare('INSERT INTO course_entitlements(user_id,course_id,granted_by,granted_at,reason) VALUES (?,?,?,?,?)').run(buyer.id,'ai-starter',admin.id,Date.now(),'test');
+    let signed=0,privateVideo=true;
+    const env={COURSE_VIDEO_ENABLED:'true',STREAM:{video:()=>({details:async()=>({requireSignedURLs:privateVideo,readyToStream:true}),generateToken:async options=>{signed++;assert.equal(options.downloadable,false);return 'synthetic-token'}})}};
+    const request=(session,chapter='chapter-1')=>new Request('https://example.test/api/course-video',{method:'POST',headers:{Cookie:session?'__Host-pentaskill_session='+session:'',Origin:'https://example.test','Content-Type':'application/json','X-PentaSkill-Client':'web'},body:JSON.stringify({courseId:'ai-starter',chapterId:chapter})});
+    assert.equal((await workerApi(request(''),store,env)).status,401);
+    assert.equal((await workerApi(request(otherToken),store,env)).status,403);
+    assert.equal((await workerApi(request(token),store,{})).status,503);
+    assert.equal((await workerApi(request(token,'other-chapter'),store,env)).status,404);
+    privateVideo=false;assert.equal((await workerApi(request(token),store,env)).status,503);assert.equal(signed,0);
+    privateVideo=true;const response=await workerApi(request(token),store,env);assert.equal(response.status,200);assert.equal((await response.json()).token,'synthetic-token');assert.equal(signed,1);
+    sqlite.prepare('UPDATE course_entitlements SET revoked_at=? WHERE user_id=?').run(Date.now(),buyer.id);
+    assert.equal((await workerApi(request(token),store,env)).status,403);assert.equal(signed,1);
+  }finally{sqlite.close()}
+});
+
+test('課程影片時長加總已綁定影片，未知時不顯示不完整總數',async()=>{
+  const {store,sqlite}=fixture();try{
+    const admin=await store.createUser({email:'duration-admin@example.test',name:'管理員',password:'testpassword8'},'admin');
+    const buyer=await store.createUser({email:'duration-buyer@example.test',name:'購課學員',password:'testpassword8'});
+    const other=await store.createUser({email:'duration-other@example.test',name:'其他學員',password:'testpassword8'});
+    const token=await store.createSession(buyer.id),otherToken=await store.createSession(other.id);
+    const data=JSON.parse(sqlite.prepare("SELECT data FROM courses WHERE id='ai-starter'").get().data);
+    data.courseUnits=[{id:'unit-1',title:'單元',chapters:[{id:'chapter-1',title:'一'},{id:'chapter-2',title:'二'}]}];
+    sqlite.prepare("UPDATE courses SET data=? WHERE id='ai-starter'").run(JSON.stringify(data));
+    sqlite.prepare('INSERT INTO course_entitlements(user_id,course_id,granted_by,granted_at,reason) VALUES (?,?,?,?,?)').run(buyer.id,'ai-starter',admin.id,Date.now(),'test');
+    const insert=sqlite.prepare('INSERT INTO course_videos(course_id,chapter_id,stream_video_id) VALUES (?,?,?)');
+    insert.run('ai-starter','chapter-1','00000000000000000000000000000001');insert.run('ai-starter','chapter-2','00000000000000000000000000000002');
+    let unknown=false;const env={COURSE_VIDEO_ENABLED:'true',STREAM:{video:id=>({details:async()=>({requireSignedURLs:true,duration:id.endsWith('1')?60.2:(unknown?-1:89.1)})})}};
+    const request=session=>new Request('https://example.test/api/course-video/duration',{method:'POST',headers:{Cookie:'__Host-pentaskill_session='+session,Origin:'https://example.test','Content-Type':'application/json','X-PentaSkill-Client':'web'},body:JSON.stringify({courseId:'ai-starter'})});
+    assert.equal((await workerApi(request(otherToken),store,env)).status,403);
+    let response=await workerApi(request(token),store,env);assert.equal(response.status,200);assert.deepEqual(await response.json(),{durationSeconds:150});
+    unknown=true;response=await workerApi(request(token),store,env);assert.deepEqual(await response.json(),{durationSeconds:null});
   }finally{sqlite.close()}
 });
 

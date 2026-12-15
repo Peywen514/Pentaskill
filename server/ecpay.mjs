@@ -39,5 +39,9 @@ export async function acceptNotification(db,params,env,now=Date.now()){
     db.prepare("UPDATE payment_orders SET status='paid',paid_at=?,ecpay_trade_no=? WHERE merchant_trade_no=? AND status='pending'").bind(now,params.TradeNo,order.merchant_trade_no),
     db.prepare(`INSERT INTO payment_entitlements(user_id,course_id,merchant_trade_no,granted_at) SELECT user_id,course_id,merchant_trade_no,? FROM payment_orders WHERE merchant_trade_no=? AND status='paid' AND ecpay_trade_no=? ON CONFLICT(user_id,course_id) DO UPDATE SET merchant_trade_no=excluded.merchant_trade_no,granted_at=excluded.granted_at,revoked_at=NULL WHERE payment_entitlements.revoked_at IS NOT NULL`).bind(now,order.merchant_trade_no,params.TradeNo)
   ]);
+  // A competing notification may have completed the order with another trade
+  // after our first read. Never acknowledge that losing notification as paid.
+  const settled=await db.prepare('SELECT status,ecpay_trade_no FROM payment_orders WHERE merchant_trade_no=?').bind(order.merchant_trade_no).first();
+  if(!settled || settled.status!=='paid' || settled.ecpay_trade_no!==params.TradeNo)throw new AuthError('付款交易狀態衝突',409);
   return {accepted:true,paid:true};
 }

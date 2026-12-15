@@ -8,10 +8,11 @@ import { validateCourse } from '../src/domain.js';
 import { randomUUID } from 'node:crypto';
 import { instructorCourseView } from './instructor-course-view.mjs';
 import { html as instructorHtml, js as instructorJs } from './instructor-isolated-ui.mjs';
+import { prepareTusUpload } from './stream-tus.mjs';
 
 const headers = {'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8','X-Content-Type-Options':'nosniff'};
 const reply = (status, value) => new Response(JSON.stringify(value), {status, headers});
-const writeRoutes = new Set(['/api/category','/api/course','/api/role','/api/member','/api/member/update']);
+const writeRoutes = new Set(['/api/category','/api/course','/api/role','/api/member','/api/member/update','/api/course-video/bind','/api/course-video/upload']);
 async function revision(row) {
   const bytes = new TextEncoder().encode(JSON.stringify([row.data,row.category_id,row.published,row.featured,row.position,row.updated_at]));
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -63,7 +64,8 @@ function courseOutline(input,existing=[]) {
 function updateOutline(body,existing) {
   if(body.outline===undefined)return {};
   if(Object.hasOwn(existing,'chapters'))throw new AuthError('既有課程結構需要先確認，暫不能修改單元',409);
-  return {courseUnits:courseOutline(body.outline,existing.courseUnits??[])};
+  const courseUnits=courseOutline(body.outline,Object.hasOwn(existing,'courseUnits')?existing.courseUnits:[]);
+  return {courseUnits,lessons:courseUnits.length};
 }
 
 async function readWriteBody(request, env, url) {
@@ -110,7 +112,7 @@ export async function isolatedAdmin(request, env, ctx) {
         const details=body.details===undefined?{}:courseDetails(body.details);
         if(!Object.hasOwn(body,'id')) {
           let validated;try{validated=validateCourse({...body,price:0,coachingPrice:0,published:false})}catch(error){throw new AuthError(error.message)}
-          const outline=updateOutline(body,{});
+          const outline=updateOutline(Object.hasOwn(body,'outline')?body:{...body,outline:[]},{});
           return reply(200,await learning.saveCourse(actor,{...validated,categoryId:body.categoryId,...details,...outline,instructor:actor.name},{requireActiveAdmin:true,guardRole:'instructor',ownerId:actor.id}));
         }
         if(typeof body.id!=='string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(body.id))throw new AuthError('課程不正確');
@@ -123,6 +125,7 @@ export async function isolatedAdmin(request, env, ctx) {
         let validated;try{validated=validateCourse({title:body.title,stage:body.stage,price:existing.price,coachingPrice:existing.coachingPrice,published:Boolean(current.published)})}catch(error){throw new AuthError(error.message)}
         const outline=updateOutline(body,existing);
         const data={...existing,title:validated.title,stage:validated.stage,...details,...outline};
+        if(Array.isArray(data.courseUnits))data.lessons=data.courseUnits.length;
         const [result]=await db.batch([
           db.prepare("UPDATE courses SET category_id=?,data=?,updated_at=? WHERE id=? AND data=? AND category_id=? AND published=? AND featured=? AND position=? AND updated_at=? AND json_extract(data,'$.instructorUserId')=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND email=? AND role='instructor' AND active=1) RETURNING id").bind(body.categoryId,JSON.stringify(data),Date.now(),current.id,current.data,current.category_id,current.published,current.featured,current.position,current.updated_at,actor.id,actor.id,actor.email),
           db.prepare('INSERT INTO admin_audit(id,actor_id,action,target,detail,created_at) SELECT ?,?,?,?,?,? WHERE changes()=1').bind(randomUUID(),actor.id,'course.instructor-save',current.id,JSON.stringify({title:data.title}),Date.now())
@@ -149,6 +152,51 @@ export async function isolatedAdmin(request, env, ctx) {
     }
     if(request.method === 'POST' && writeRoutes.has(url.pathname)) {
       const body=await readWriteBody(request,env,url);
+      if(url.pathname==='/api/course-video/upload'){
+        if(env.COURSE_VIDEO_ADMIN_ENABLED!=='true')throw new AuthError('影片上傳尚未開放',503);
+        const {courseId,chapterId,revision:expected,fileSize}=body,protocol=body.protocol??'basic',validId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(value);
+        if(!['basic','tus'].includes(protocol)||(protocol==='basic'&&typeof env.STREAM?.createDirectUpload!=='function'))throw new AuthError('影片上傳尚未開放',503);
+        const maxDuration=Number(env.COURSE_VIDEO_MAX_DURATION_SECONDS);
+        if(!Number.isSafeInteger(maxDuration)||maxDuration<1||maxDuration>86400)throw new AuthError('影片上傳設定不完整',503);
+        if(!validId(courseId)||!validId(chapterId)||typeof expected!=='string'||!Number.isSafeInteger(fileSize)||fileSize<=0||fileSize>(protocol==='basic'?200000000:30000000000))throw new AuthError('影片資料或大小不正確');
+        const current=await db.prepare('SELECT id,data,category_id,published,featured,position,updated_at FROM courses WHERE id=?').bind(courseId).first();
+        if(!current)throw new AuthError('課程不存在',404);
+        if(expected!==await revision(current))throw new AuthError('課程已變更，請重新整理後再操作',409);
+        const data=JSON.parse(current.data);
+        if(!Array.isArray(data.courseUnits)||!data.courseUnits.some(unit=>Array.isArray(unit?.chapters)&&unit.chapters.some(chapter=>chapter?.id===chapterId)))throw new AuthError('章節不存在',404);
+        if(await db.prepare('SELECT course_id FROM course_videos WHERE course_id=? AND chapter_id=?').bind(courseId,chapterId).first())throw new AuthError('章節已有影片',409);
+        const live=await db.prepare('SELECT id FROM users WHERE id=? AND email=? AND role=? AND active=1').bind(actor.id,actor.email,'admin').first();
+        if(!live)throw new AuthError('未授權',403);
+        const upload=protocol==='tus'?await prepareTusUpload({accountId:env.CLOUDFLARE_STREAM_ACCOUNT_ID,apiToken:env.CLOUDFLARE_STREAM_API_TOKEN,fileSize,maxDurationSeconds:maxDuration,creator:actor.id}):await env.STREAM.createDirectUpload({maxDurationSeconds:maxDuration,requireSignedURLs:true,creator:actor.id,expiry:new Date(Date.now()+30*60*1000).toISOString()});
+        const stillAdmin=await db.prepare('SELECT id FROM users WHERE id=? AND email=? AND role=? AND active=1').bind(actor.id,actor.email,'admin').first();
+        const latest=await db.prepare('SELECT id,data,category_id,published,featured,position,updated_at FROM courses WHERE id=?').bind(courseId).first();
+        if(!stillAdmin)throw new AuthError('未授權',403);
+        if(!latest||expected!==await revision(latest)||await db.prepare('SELECT course_id FROM course_videos WHERE course_id=? AND chapter_id=?').bind(courseId,chapterId).first())throw new AuthError('課程已變更或章節已有影片',409);
+        let uploadUrl;try{uploadUrl=new URL(upload.uploadURL)}catch{throw new AuthError('影片上傳服務回應不正確',503)}
+        const videoId=protocol==='tus'?upload.videoId:upload.id;
+        if(uploadUrl.protocol!=='https:'||(protocol==='basic'&&uploadUrl.hostname!=='upload.videodelivery.net')||uploadUrl.username||uploadUrl.password||typeof videoId!=='string'||!/^[a-f0-9]{32}$/i.test(videoId))throw new AuthError('影片上傳服務回應不正確',503);
+        const audit=await db.prepare("INSERT INTO admin_audit(id,actor_id,action,target,detail,created_at) SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) RETURNING id").bind(randomUUID(),actor.id,'course.video-upload-prepare',courseId,JSON.stringify({chapterId}),Date.now(),actor.id,actor.email).first();
+        if(!audit)throw new AuthError('未授權',403);
+        return reply(200,{uploadURL:uploadUrl.href,videoId});
+      }
+      if(url.pathname==='/api/course-video/bind'){
+        if(env.COURSE_VIDEO_ADMIN_ENABLED!=='true'||typeof env.STREAM?.video!=='function')throw new AuthError('影片管理尚未開放',503);
+        const {courseId,chapterId,videoId,revision:expected}=body,validId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(value);
+        if(!validId(courseId)||!validId(chapterId)||typeof videoId!=='string'||!/^[a-f0-9]{32}$/i.test(videoId)||typeof expected!=='string')throw new AuthError('影片資料不正確');
+        const current=await db.prepare('SELECT id,data,category_id,published,featured,position,updated_at FROM courses WHERE id=?').bind(courseId).first();
+        if(!current)throw new AuthError('課程不存在',404);
+        if(expected!==await revision(current))throw new AuthError('課程已變更，請重新整理後再操作',409);
+        const data=JSON.parse(current.data);
+        if(!Array.isArray(data.courseUnits)||!data.courseUnits.some(unit=>Array.isArray(unit?.chapters)&&unit.chapters.some(chapter=>chapter?.id===chapterId)))throw new AuthError('章節不存在',404);
+        const details=await env.STREAM.video(videoId).details();
+        if(details.requireSignedURLs!==true)throw new AuthError('影片尚未設為需要私人觀看憑證',409);
+        const [result]=await db.batch([
+          db.prepare("INSERT INTO course_videos(course_id,chapter_id,stream_video_id) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM courses WHERE id=? AND data=? AND category_id=? AND published=? AND featured=? AND position=? AND updated_at=?) AND EXISTS (SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) ON CONFLICT(course_id,chapter_id) DO NOTHING RETURNING course_id").bind(courseId,chapterId,videoId,courseId,current.data,current.category_id,current.published,current.featured,current.position,current.updated_at,actor.id,actor.email),
+          db.prepare('INSERT INTO admin_audit(id,actor_id,action,target,detail,created_at) SELECT ?,?,?,?,?,? WHERE changes()=1').bind(randomUUID(),actor.id,'course.video-bind',courseId,JSON.stringify({chapterId}),Date.now())
+        ]);
+        if(!result.results.length)await conflictOrDenied(db,actor,'課程已變更或章節已有影片');
+        return reply(200,{ok:true});
+      }
       if(url.pathname === '/api/member/update') {
         const name=typeof body.name==='string'?body.name.trim():'',email=normalizeEmail(body.email),expected=body.expected;
         if(typeof body.userId!=='string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(body.userId) || name.length<2 || name.length>50 || !['student','instructor'].includes(body.role) || typeof body.active!=='boolean' || !expected || typeof expected.name!=='string' || typeof expected.email!=='string' || !['student','instructor'].includes(expected.role) || typeof expected.active!=='boolean' || typeof expected.emailVerified!=='boolean') throw new AuthError('會員資料不正確');
@@ -215,6 +263,7 @@ export async function isolatedAdmin(request, env, ctx) {
           const details=body.details===undefined?{}:courseDetails(body.details);
           const existingData=JSON.parse(current.data),outline=updateOutline(body,existingData);
           const data={...existingData,...validated,...details,...outline,id:body.id};
+          if(Array.isArray(data.courseUnits))data.lessons=data.courseUnits.length;
           if(body.confirmPricing!==undefined && typeof body.confirmPricing!=='boolean')throw new AuthError('價格確認格式不正確');
           if(existingData.pricingPending===true && validated.published && body.confirmPricing!==true)throw new AuthError('請先確認課程價格，才能上架');
           if(existingData.pricingPending===true && body.confirmPricing===true)data.pricingPending=false;
@@ -226,7 +275,7 @@ export async function isolatedAdmin(request, env, ctx) {
           if(!result.results.length) await conflictOrDenied(db,actor,'課程已變更，請重新整理後再編輯');
           return reply(200,{id:body.id});
         }
-        const details=body.details===undefined?{}:courseDetails(body.details),outline=updateOutline(body,{});
+        const details=body.details===undefined?{}:courseDetails(body.details),outline=updateOutline(Object.hasOwn(body,'outline')?body:{...body,outline:[]},{});
         return reply(200,await learning.saveCourse(actor,{...body,...details,...outline},{requireActiveAdmin:true,ownerId:selectedInstructor}));
       }
       if(typeof body.userId !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(body.userId) || !['student','instructor'].includes(body.role) || !['student','instructor'].includes(body.expectedRole)) throw new AuthError('角色或識別碼不正確');

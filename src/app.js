@@ -1,7 +1,8 @@
-import { initialCourses, stages, questions, quests } from './catalog.js';
+﻿import { initialCourses, stages, questions, quests } from './catalog.js';
 import { assess, awardQuest, experience, pricePlan, createPreviewOrder, validateCourse, validateBooking, dateInTaipei } from './domain.js';
 import { account, authAvailable, refreshSession, signOut, request, homeFor, roleLabel, updateAccountNav, mountAuth } from './auth.js';
 import { mountCloudAdmin } from './cloud-admin.js';
+import { confirmPurchase } from './purchase-dialog.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -215,11 +216,16 @@ function renderCatalog() { $('#catalog-grid').innerHTML = filtered().map(courseC
 function detail(id) {
   const c = courseById(id);
   if (!c?.published) { main.innerHTML = '<div class="wrap section"><div class="empty">這門課目前未上架。<a class="text-link" href="#courses">回到課程商城 →</a></div></div>'; return; }
-  main.innerHTML = `<div class="wrap"><div class="page-heading"><a href="#courses" class="text-link">← 所有課程</a><p class="section-kicker">LEVEL 0${c.stage + 1} / ${escape(c.category)}</p><h1>${escape(c.title)}</h1><p>${escape(c.description)}</p></div><div class="two-col"><div>${courseVisual(c, 'course-detail-art')}<div class="panel"><h3>練完這堂課，你可以……</h3><ul>${c.outcomes.map(s => `<li>${escape(s)}</li>`).join('')}</ul><p>${escape(c.duration)} · ${c.lessons} 個單元 · ${escape(c.instructor)}</p><button class="text-link" data-action="video">先看一段播放示範 →</button></div></div><div class="panel"><span class="section-kicker">CHOOSE YOUR LEARNING PACE</span><h3>選一種，適合自己的學法。</h3>${planChoices(c)}<p class="note">陪跑方案包含本課程錄播＋${c.credits} 堂 60 分鐘 Zoom 個教。錄播方案不含個教；遊戲 XP 不作現金折抵。價格為待確認的示範價格。</p><button class="button" data-action="order" data-id="${c.id}">查看方案摘要 ↗</button><button class="text-link" data-action="quote" data-id="${c.id}">需要不同堂數？規劃客製報價 →</button></div></div></div>`;
+  main.innerHTML = `<div class="wrap"><div class="page-heading"><a href="#courses" class="text-link">← 所有課程</a><p class="section-kicker">LEVEL 0${c.stage + 1} / ${escape(c.category)}</p><h1>${escape(c.title)}</h1><p>${escape(c.description)}</p></div><div class="two-col"><div>${courseVisual(c, 'course-detail-art')}<div class="panel"><h3>練完這堂課，你可以……</h3><ul>${c.outcomes.map(s => `<li>${escape(s)}</li>`).join('')}</ul><p>${escape(c.duration)} · ${c.lessons} 個單元 · ${escape(c.instructor)}</p><button class="text-link" data-action="video">先看一段播放示範 →</button></div></div><div class="panel"><span class="section-kicker">CHOOSE YOUR LEARNING PACE</span><h3>選一種，適合自己的學法。</h3>${planChoices(c)}<p class="note">陪跑方案包含本課程錄播＋${c.credits} 堂 60 分鐘 Zoom 個教。錄播方案不含個教；遊戲 XP 不作現金折抵。價格為待確認的示範價格。</p><button class="text-link" type="button" data-action="consultation" data-id="${escape(c.id)}">需要客製化安排專屬課堂數，請聯絡我們 →</button></div></div></div>`;
   const page=main.querySelector('.two-col > .panel');
-  request('/api/payments/status').then(status=>{if(!page?.isConnected||!status.stageAvailable)return;const box=document.createElement('div');box.className='note warn';const text=document.createElement('p');text.textContent='綠界測試環境：只用於測試錄播方案，不會進行正式收款。';const button=document.createElement('button');button.type='button';button.className='button button-outline';button.dataset.action='stage-checkout';button.dataset.id=c.id;button.textContent='前往綠界測試付款';box.append(text,button);page.append(box)}).catch(()=>{});
+  request('/api/payments/status').then(status=>{if(!page?.isConnected||!status.stageAvailable)return;const box=document.createElement('div');box.className='note warn';const text=document.createElement('p');const button=document.createElement('button');button.type='button';button.className='button button-outline';button.dataset.action='stage-checkout';button.dataset.id=c.id;button.textContent='前往綠界測試付款';const update=()=>{const coaching=page.querySelector('input[name="plan"]:checked')?.value==='coaching';button.disabled=coaching;text.textContent=coaching?'陪跑方案測試付款尚未開放，請先選擇錄播自學。':'綠界測試環境：只用於測試錄播方案，不會進行正式收款。'};page.querySelectorAll('input[name="plan"]').forEach(input=>input.addEventListener('change',update));update();box.append(text,button);page.append(box)}).catch(()=>{});
 }
 function planChoices(c) { return `<div class="plan-options"><label class="plan-option"><input type="radio" name="plan" value="recorded" checked> 錄播自學<strong>${money(c.price)}</strong><small>本課程所有錄播單元<br>依自己的步調練習<br>不含個教堂數</small></label><label class="plan-option"><input type="radio" name="plan" value="coaching"> 業師陪跑<strong>${money(c.coachingPrice)}</strong><small>錄播課程＋${c.credits} 堂個教<br>每堂 60 分鐘，Zoom 進行<br>以付款後核發的堂數預約</small></label></div>`; }
+function consultation(id){
+  const course=courseById(id);if(!course?.published)return;
+  openDialog(`<span class="section-kicker">CUSTOM LEARNING</span><h2 id="modal-title" class="modal-heading">學習需求與客製化諮詢</h2><p class="modal-subtitle">告訴我們您的學習需求，我們將依您提供的聯絡方式回覆。</p><form id="consultation-form" class="form-grid"><label class="field">姓名／稱呼<input name="name" required maxlength="50" autocomplete="name"></label><label class="field">聯絡電話<input name="phone" type="tel" required maxlength="40" autocomplete="tel"></label><label class="field">電子郵件<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label class="field">諮詢課程<input name="course" required maxlength="160" value="${escape(course.title)}" readonly></label><label class="field">目前身分<select name="identity"><option>上班族</option><option>在學學生／應屆畢業生</option><option>待業中</option><option>自由接案／創業</option><option>其他</option></select></label><label class="field">核心學習目標<select name="goal"><option>職場技能提升</option><option>轉職</option><option>接案／作品集</option><option>興趣探索</option><option>其他</option></select></label><label class="field">目前的實務基礎<select name="experience"><option>零基礎</option><option>曾自學，想加強實作</option><option>已有基礎，希望進一步精進</option></select></label><label class="field">每週預計投入時間<select name="timePerWeek"><option>1～3 小時</option><option>4～8 小時</option><option>9 小時以上</option></select></label><label class="field">希望優先協助<select name="priorityHelp"><option>了解課程與安排</option><option>解決使用工具遇到的問題</option><option>其他</option></select></label><label class="field">想補充的需求（選填）<textarea name="notes" rows="3" maxlength="1000" placeholder="例如：希望安排的堂數、方便聯絡時間"></textarea></label><p class="note">送出後，我們會使用您提供的資料聯絡您。</p><div class="modal-actions"><button class="button" type="submit">送出諮詢</button><a class="social-btn social-line" href="https://lin.ee/yq4lFuv" target="_blank" rel="noopener noreferrer" aria-label="透過 LINE 聯絡我們" title="透過 LINE 聯絡我們"><img src="assets/line.svg" alt="" width="23" height="23"></a></div><p class="error-text" id="consultation-message" role="status"></p></form>`);
+  const form=$('#consultation-form');form.addEventListener('submit',async event=>{event.preventDefault();const button=form.querySelector('button[type="submit"]'),message=$('#consultation-message');if(button.disabled)return;button.disabled=true;message.textContent='正在送出…';try{await request('/api/consultation',{method:'POST',data:Object.fromEntries(new FormData(form))});closeDialog();toast('已收到您的諮詢，我們將與您聯絡。')}catch(error){message.textContent=error.message}finally{button.disabled=false}});
+}
 function previewOrder(id) {
   const c = courseById(id); if (!c?.published) return;
   const kind = $('input[name="plan"]:checked', main)?.value ?? 'recorded';
@@ -291,8 +297,25 @@ function member() {
 
 async function mountMyCourses() {
   const parent = $('.member-layout > div'); if (!parent) return;
-  const panel = document.createElement('section'); panel.className='panel'; panel.innerHTML='<h2>我的課程</h2><p role="status">正在載入課程授權…</p>'; parent.prepend(panel);
+  parent.querySelector('[data-my-courses]')?.remove();
+  const panel = document.createElement('section'); panel.className='panel';panel.dataset.myCourses=''; panel.innerHTML='<h2>我的課程</h2><p role="status">正在載入課程授權…</p>'; parent.prepend(panel);
   try { const data=await request('/api/my-courses'); if(!panel.isConnected)return; const status=panel.querySelector('p'); if(!data.courses.length){status.textContent='目前沒有已開通的課程。';return;} status.remove(); for(const c of data.courses){const row=document.createElement('div');row.className='order-item';const title=document.createElement('strong');title.textContent=c.title;const meta=document.createElement('span');meta.textContent=`已開通 · 進度 ${c.progress}%`;row.append(title,meta);panel.append(row);} } catch(error){if(panel.isConnected)panel.querySelector('p').textContent=`無法載入課程：${error.message}`;}
+}
+async function mountPaymentOrders() {
+  const parent=$('.member-layout > div');if(!parent)return;
+  try {
+    const config=await request('/api/payments/status');if(!config.stageAvailable||!parent.isConnected)return;
+    const panel=document.createElement('section');panel.className='panel';panel.innerHTML='<h2>測試付款紀錄</h2><button type="button" class="button button-outline button-small">重新確認狀態</button><p role="status">正在載入付款紀錄…</p><div></div>';parent.prepend(panel);
+    const button=panel.querySelector('button'),status=panel.querySelector('p'),list=panel.querySelector('div');
+    const load=async()=>{if(button.disabled)return;button.disabled=true;status.textContent='正在確認付款狀態…';
+      try {
+        const data=await request('/api/payments/orders');if(!panel.isConnected)return;
+        list.replaceChildren();status.textContent=data.orders.length?'':'目前沒有測試付款紀錄。';
+        for(const order of data.orders){const row=document.createElement('div'),title=document.createElement('strong'),state=document.createElement('span');row.className='order-item';title.textContent=order.title;state.textContent=order.status==='paid'?(order.active?'付款成功，課程已開通':'付款成功，請聯絡客服確認課程權限'):'付款狀態確認中；若尚未付款，請先完成付款。';row.append(title,state);list.append(row)}
+      }catch(error){if(panel.isConnected)status.textContent='無法載入付款紀錄，請稍後再試。'}finally{button.disabled=false}
+    };
+    button.addEventListener('click',()=>{load();mountMyCourses()});await load();
+  }catch{}
 }
 function coaching() {
   const min = dateInTaipei(new Date(Date.now() + 73 * 3600 * 1000));
@@ -398,7 +421,7 @@ async function route() {
   $$('[data-nav]').forEach(a => { const active = a.dataset.nav === page || (page === 'course' && a.dataset.nav === 'courses'); a.classList.toggle('active', active); if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const handlers = { home, courses: catalog, map, member, coaching, admin, members, instructor, video, login: () => account ? member() : loginPage(), register: () => account ? member() : loginPage(returnAfterLogin, 'register'), course: () => detail(id) };
   (handlers[page] ?? home)();
-  if(page==='member') mountMyCourses();
+  if(page==='member') {mountMyCourses();mountPaymentOrders();}
   document.title = `${({ home: '學得精 • 學得快 • 學得好', courses: '探索課程', map: 'AI 學習地圖', member: '我的學習', coaching: '1 對 1 個教', admin: '管理中心', members: '會員資料', instructor: '講師專區', login: '會員登入', register: '加入會員', video: '影片學習體驗', course: '課程介紹' })[page] ?? '首頁'}｜精五門 PentaSkill`;
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
@@ -436,9 +459,13 @@ document.addEventListener('click', async e => {
     if (correct) { $$('[data-action="quest-answer"]', content).forEach(b => b.disabled = true); const go = document.createElement('button'); go.className = 'button'; go.style.marginTop = '18px'; go.textContent = '回到學習地圖 ↗'; go.dataset.action = 'quiz-go-map'; feedback.after(go); }
   }
   if (a === 'order') previewOrder(id);
+  if (a === 'consultation') consultation(id);
   if (a === 'stage-checkout') {
     if (!account) { toast('請先登入，再進行綠界測試付款。'); location.hash='login'; return; }
     button.disabled=true;
+    const selected=courseById(id);if(!selected){button.disabled=false;return}
+    const confirmed=await confirmPurchase({title:selected.title,amount:money(selected.price)});
+    if(!confirmed||!button.isConnected){button.disabled=false;return}
     try { const result=await request('/api/payments/ecpay/checkout',{method:'POST',data:{courseId:id}});if(result.action!=='https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5')throw new Error('付款測試網址不正確');const form=document.createElement('form');form.method='POST';form.action=result.action;for(const [name,value] of Object.entries(result.fields)){const input=document.createElement('input');input.type='hidden';input.name=name;input.value=String(value);form.append(input)}document.body.append(form);form.submit(); }
     catch(error){toast(error.message);button.disabled=false;}
   }

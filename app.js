@@ -217,8 +217,25 @@ function member() {
 
 async function mountMyCourses() {
   const parent = $('.member-layout > div'); if (!parent) return;
-  const panel = document.createElement('section'); panel.className='panel'; panel.innerHTML='<h2>我的課程</h2><p role="status">正在載入課程授權…</p>'; parent.prepend(panel);
+  parent.querySelector('[data-my-courses]')?.remove();
+  const panel = document.createElement('section'); panel.className='panel';panel.dataset.myCourses=''; panel.innerHTML='<h2>我的課程</h2><p role="status">正在載入課程授權…</p>'; parent.prepend(panel);
   try { const data=await request('/api/my-courses'); if(!panel.isConnected)return; const status=panel.querySelector('p'); if(!data.courses.length){status.textContent='目前沒有已開通的課程。';return;} status.remove(); for(const c of data.courses){const row=document.createElement('div');row.className='order-item';const title=document.createElement('strong');title.textContent=c.title;const meta=document.createElement('span');meta.textContent=`已開通 · 進度 ${c.progress}%`;row.append(title,meta);panel.append(row);} } catch(error){if(panel.isConnected)panel.querySelector('p').textContent=`無法載入課程：${error.message}`;}
+}
+async function mountPaymentOrders() {
+  const parent=$('.member-layout > div');if(!parent)return;
+  try {
+    const config=await request('/api/payments/status');if(!config.stageAvailable||!parent.isConnected)return;
+    const panel=document.createElement('section');panel.className='panel';panel.innerHTML='<h2>測試付款紀錄</h2><button type="button" class="button button-outline button-small">重新確認狀態</button><p role="status">正在載入付款紀錄…</p><div></div>';parent.prepend(panel);
+    const button=panel.querySelector('button'),status=panel.querySelector('p'),list=panel.querySelector('div');
+    const load=async()=>{if(button.disabled)return;button.disabled=true;status.textContent='正在確認付款狀態…';
+      try {
+        const data=await request('/api/payments/orders');if(!panel.isConnected)return;
+        list.replaceChildren();status.textContent=data.orders.length?'':'目前沒有測試付款紀錄。';
+        for(const order of data.orders){const row=document.createElement('div'),title=document.createElement('strong'),state=document.createElement('span');row.className='order-item';title.textContent=order.title;state.textContent=order.status==='paid'?(order.active?'付款成功，課程已開通':'付款成功，請聯絡客服確認課程權限'):'付款狀態確認中；若尚未付款，請先完成付款。';row.append(title,state);list.append(row)}
+      }catch(error){if(panel.isConnected)status.textContent='無法載入付款紀錄，請稍後再試。'}finally{button.disabled=false}
+    };
+    button.addEventListener('click',()=>{load();mountMyCourses()});await load();
+  }catch{}
 }
 function coaching() {
   const min = dateInTaipei(new Date(Date.now() + 73 * 3600 * 1000));
@@ -323,7 +340,7 @@ async function route() {
   $$('[data-nav]').forEach(a => { const active = a.dataset.nav === page || (page === 'course' && a.dataset.nav === 'courses'); a.classList.toggle('active', active); if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const handlers = { home, courses: catalog, map, member, coaching, admin, members, instructor, video, login: () => account ? member() : loginPage(), register: () => account ? member() : loginPage(returnAfterLogin, 'register'), course: () => detail(id) };
   (handlers[page] ?? home)();
-  if(page==='member') mountMyCourses();
+  if(page==='member') {mountMyCourses();mountPaymentOrders();}
   document.title = `${({ home: '學得精 • 學得快 • 學得好', courses: '探索課程', map: 'AI 學習地圖', member: '我的學習', coaching: '1 對 1 個教', admin: '管理中心', members: '會員資料', instructor: '講師專區', login: '會員登入', register: '加入會員', video: '影片學習體驗', course: '課程介紹' })[page] ?? '首頁'}｜精五門 PentaSkill`;
   window.scrollTo({ top: 0, behavior: 'instant' });
 }

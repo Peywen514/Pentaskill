@@ -8,13 +8,59 @@ import { verifyPassword } from '../server/auth-core.mjs';
 
 function fixture(){
   const sqlite=new DatabaseSync(':memory:');
-  for(const name of ['0001_members.sql','0002_learning.sql','0003_initial_catalog.sql']) sqlite.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+  for(const name of ['0001_members.sql','0002_learning.sql','0003_initial_catalog.sql','0006_course_videos.sql']) sqlite.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
   const db={prepare(sql){return {values:[],bind(...v){this.values=v;return this},async first(){return sqlite.prepare(sql).get(...this.values)??null},async all(){return {results:sqlite.prepare(sql).all(...this.values)}}}},async batch(ss){return Promise.all(ss.map(s=>s.all()))}};
   sqlite.prepare('INSERT INTO users(id,email,name,password_hash,role,active,created_at) VALUES (?,?,?,?,?,?,?)').run('owner','owner@example.test','測試','fake','admin',1,1);
   return {sqlite,env:{DB:db,ADMIN_EMAIL:'owner@example.test',ADMIN_ACCESS_AUD:'aud',ADMIN_ORIGIN:'https://admin.example.test'}};
 }
 const ctx=(email='owner@example.test',aud='aud')=>({access:{aud,getIdentity:async()=>({email})}});
 const req=(path='/api/members',options={})=>new Request('https://admin.example.test'+path,options);
+
+test('管理員只能將私人影片綁定現有章節，重複綁定不覆蓋',async()=>{
+  const {sqlite,env}=fixture();try{
+    const course=JSON.parse(sqlite.prepare("SELECT data FROM courses WHERE id='ai-starter'").get().data);
+    course.courseUnits=[{id:'unit-1',title:'單元',chapters:[{id:'chapter-1',title:'章節'}]}];
+    sqlite.prepare("UPDATE courses SET data=? WHERE id='ai-starter'").run(JSON.stringify(course));
+    const catalog=await (await isolatedAdmin(req('/api/catalog'),env,ctx())).json(),current=catalog.courses.find(c=>c.id==='ai-starter');
+    let privateVideo=false;const enabled={...env,COURSE_VIDEO_ADMIN_ENABLED:'true',STREAM:{video:()=>({details:async()=>({requireSignedURLs:privateVideo})})}};
+    const body={courseId:current.id,chapterId:'chapter-1',videoId:'0123456789abcdef0123456789abcdef',revision:current.revision};
+    const post=value=>req('/api/course-video/bind',{method:'POST',headers:{Origin:env.ADMIN_ORIGIN,'Content-Type':'application/json','X-PentaSkill-Client':'admin'},body:JSON.stringify(value)});
+    const uploadBody={courseId:current.id,chapterId:'chapter-1',revision:current.revision,fileSize:1024};
+    const uploadReq=value=>req('/api/course-video/upload',{method:'POST',headers:{Origin:env.ADMIN_ORIGIN,'Content-Type':'application/json','X-PentaSkill-Client':'admin'},body:JSON.stringify(value)});
+    let calls=0;const uploadEnv={...enabled,COURSE_VIDEO_MAX_DURATION_SECONDS:'3600',STREAM:{...enabled.STREAM,createDirectUpload:async options=>{calls++;assert.equal(options.requireSignedURLs,true);return {id:body.videoId,uploadURL:'https://upload.videodelivery.net/one-time-test'}}}};
+    assert.equal((await isolatedAdmin(uploadReq(uploadBody),env,ctx())).status,503);
+    assert.equal((await isolatedAdmin(uploadReq({...uploadBody,fileSize:200000001}),uploadEnv,ctx())).status,400);
+    assert.equal((await isolatedAdmin(uploadReq({...uploadBody,revision:'stale'}),uploadEnv,ctx())).status,409);assert.equal(calls,0);
+    const prepared=await isolatedAdmin(uploadReq(uploadBody),uploadEnv,ctx());assert.equal(prepared.status,200);assert.equal((await prepared.json()).videoId,body.videoId);assert.equal(calls,1);
+    const originalFetch=globalThis.fetch;
+    try {
+      globalThis.fetch=async(url,options)=>{assert.match(url,/^https:\/\/api\.cloudflare\.com\//);assert.equal(options.headers['Upload-Length'],'900000000');assert.match(options.headers['Upload-Metadata'],/requiresignedurls/);return new Response(null,{status:201,headers:{Location:'https://upload.videodelivery.net/tus-test','stream-media-id':body.videoId}})};
+      const tusEnv={...uploadEnv,CLOUDFLARE_STREAM_ACCOUNT_ID:'0123456789abcdef0123456789abcdef',CLOUDFLARE_STREAM_API_TOKEN:'test-only-token'};
+      const tus=await isolatedAdmin(uploadReq({...uploadBody,protocol:'tus',fileSize:900000000}),tusEnv,ctx());assert.equal(tus.status,200);
+      const tusResult=await tus.json();assert.equal(tusResult.videoId,body.videoId);assert.doesNotMatch(JSON.stringify(tusResult),/test-only-token/);
+    } finally {globalThis.fetch=originalFetch}
+    const badUrl={...uploadEnv,STREAM:{createDirectUpload:async()=>({id:body.videoId,uploadURL:'https://example.test/upload'})}};
+    assert.equal((await isolatedAdmin(uploadReq(uploadBody),badUrl,ctx())).status,503);
+    const revokedUpload={...uploadEnv,STREAM:{createDirectUpload:async()=>{sqlite.prepare("UPDATE users SET active=0 WHERE id='owner'").run();return {id:body.videoId,uploadURL:'https://upload.videodelivery.net/test'}}}};
+    assert.equal((await isolatedAdmin(uploadReq(uploadBody),revokedUpload,ctx())).status,403);
+    sqlite.prepare("UPDATE users SET active=1 WHERE id='owner'").run();
+    assert.equal((await isolatedAdmin(post(body),env,ctx())).status,503);
+    assert.equal((await isolatedAdmin(post(body),enabled,ctx('other@example.test'))).status,403);
+    assert.equal((await isolatedAdmin(post(body),enabled,ctx())).status,409);
+    privateVideo=true;
+    assert.equal((await isolatedAdmin(post({...body,chapterId:'missing'}),enabled,ctx())).status,404);
+    assert.equal((await isolatedAdmin(post({...body,revision:'stale'}),enabled,ctx())).status,409);
+    const demoted={...enabled,STREAM:{video:()=>({details:async()=>{sqlite.prepare("UPDATE users SET role='student' WHERE id='owner'").run();return {requireSignedURLs:true}}})}};
+    assert.equal((await isolatedAdmin(post(body),demoted,ctx())).status,403);
+    assert.equal(sqlite.prepare('SELECT count(*) AS n FROM course_videos').get().n,0);
+    sqlite.prepare("UPDATE users SET role='admin' WHERE id='owner'").run();
+    assert.equal((await isolatedAdmin(post(body),enabled,ctx())).status,200);
+    assert.equal((await isolatedAdmin(uploadReq(uploadBody),uploadEnv,ctx())).status,409);assert.equal(calls,1);
+    assert.equal((await isolatedAdmin(post({...body,videoId:'ffffffffffffffffffffffffffffffff'}),enabled,ctx())).status,409);
+    assert.equal(sqlite.prepare('SELECT stream_video_id FROM course_videos').get().stream_video_id,body.videoId);
+    assert.equal(sqlite.prepare("SELECT count(*) AS n FROM admin_audit WHERE action='course.video-bind'").get().n,1);
+  }finally{sqlite.close()}
+});
 
 test('隔離服務逐請求檢查 Access、身分、啟用狀態及資料庫角色',async()=>{
   const {sqlite,env}=fixture();try{
@@ -162,20 +208,27 @@ test('課程詳細欄位可編輯並保留未編輯的既有資料',async()=>{
 test('章節與單元支援新增及改名，保留既有資料並拒絕未確認刪除',async()=>{
   const {sqlite,env}=fixture();try{
     const post=body=>req('/api/course',{method:'POST',headers:{Origin:env.ADMIN_ORIGIN,'Content-Type':'application/json','X-PentaSkill-Client':'admin'},body:JSON.stringify(body)});
-    const outline=[{id:'chapter-a',title:'第一章',units:[{id:'unit-a',title:'第一單元'}]}];
+    const outline=[{id:'chapter-a',title:'第一章',chapters:[{id:'unit-a',title:'第一單元'}]}];
     const input={title:'章節測試課程',categoryId:'category-1',stage:0,price:100,coachingPrice:200,published:false,outline};
     const created=await isolatedAdmin(post(input),env,ctx());assert.equal(created.status,200);const {id}=await created.json();
-    const data=JSON.parse(sqlite.prepare('SELECT data FROM courses WHERE id=?').get(id).data);assert.deepEqual(data.chapters,outline);
-    data.chapters[0].privateMetadata='keep';data.chapters[0].units[0].mediaReference='keep';sqlite.prepare('UPDATE courses SET data=? WHERE id=?').run(JSON.stringify(data),id);
+    const data=JSON.parse(sqlite.prepare('SELECT data FROM courses WHERE id=?').get(id).data);assert.deepEqual(data.courseUnits,outline);assert.equal(data.lessons,1);
+    data.courseUnits[0].privateMetadata='keep';data.courseUnits[0].chapters[0].mediaReference='keep';sqlite.prepare('UPDATE courses SET data=? WHERE id=?').run(JSON.stringify(data),id);
     const catalog=await (await isolatedAdmin(req('/api/catalog'),env,ctx())).json(),course=catalog.courses.find(c=>c.id===id);
     assert.equal((await isolatedAdmin(post({...course,outline:[]}),env,ctx())).status,409);
-    assert.equal((await isolatedAdmin(post({...course,outline:[{id:'chapter-a',title:'章節',units:[]}]}),env,ctx())).status,409);
-    assert.equal((await isolatedAdmin(post({...course,outline:[{id:'chapter-a',title:'章節',units:[{id:'unit-a',title:''}]}]}),env,ctx())).status,400);
-    const next=[{id:'chapter-a',title:'更新章節',units:[{id:'unit-a',title:'更新單元'},{id:'unit-b',title:'新單元'}]}];
+    assert.equal((await isolatedAdmin(post({...course,outline:[{id:'chapter-a',title:'章節',chapters:[]}]}),env,ctx())).status,409);
+    assert.equal((await isolatedAdmin(post({...course,outline:[{id:'chapter-a',title:'章節',chapters:[{id:'unit-a',title:''}]}]}),env,ctx())).status,400);
+    const next=[{id:'chapter-a',title:'更新章節',chapters:[{id:'unit-a',title:'更新單元'},{id:'unit-b',title:'新單元'}]}];
     assert.equal((await isolatedAdmin(post({...course,outline:next}),env,ctx())).status,200);
     const saved=JSON.parse(sqlite.prepare('SELECT data FROM courses WHERE id=?').get(id).data);
-    assert.equal(saved.chapters[0].privateMetadata,'keep');assert.equal(saved.chapters[0].units[0].mediaReference,'keep');
-    assert.equal(saved.chapters[0].units[0].title,'更新單元');assert.equal(saved.chapters[0].units[1].title,'新單元');
+    assert.equal(saved.lessons,1);
+    assert.equal(saved.courseUnits[0].privateMetadata,'keep');assert.equal(saved.courseUnits[0].chapters[0].mediaReference,'keep');
+    assert.equal(saved.courseUnits[0].chapters[0].title,'更新單元');assert.equal(saved.courseUnits[0].chapters[1].title,'新單元');
+    for(const invalid of [{chapters:[{id:'legacy',title:'舊資料',units:[]}]},{courseUnits:null}]){
+      const preserved={...saved,...invalid};sqlite.prepare('UPDATE courses SET data=? WHERE id=?').run(JSON.stringify(preserved),id);
+      const latest=(await (await isolatedAdmin(req('/api/catalog'),env,ctx())).json()).courses.find(c=>c.id===id);
+      assert.notEqual((await isolatedAdmin(post({...latest,outline:next}),env,ctx())).status,200);
+      assert.deepEqual(JSON.parse(sqlite.prepare('SELECT data FROM courses WHERE id=?').get(id).data),preserved);
+    }
   }finally{sqlite.close()}
 });
 
@@ -193,7 +246,7 @@ test('講師只管理本人課程，講師後台不回傳價格或管理資料',
     for(const path of ['/api/catalog','/api/members','/admin-ui.js','/api/instructors'])assert.equal((await isolatedAdmin(req(path),enabled,teacher)).status,403);
     for(const path of ['/api/member','/api/member/update','/api/category','/api/course','/api/role'])assert.equal((await isolatedAdmin(post(path,{}),enabled,teacher)).status,403);
     assert.equal((await (await isolatedAdmin(req('/api/instructor/catalog'),enabled,teacher)).json()).courses.length,0);
-    const newCourse={title:'講師測試課程',categoryId:'category-1',stage:0,details:{description:'課程說明'},outline:[{id:'ch-1',title:'第一章',units:[{id:'unit-1',title:'單元一'}]}]};
+    const newCourse={title:'講師測試課程',categoryId:'category-1',stage:0,details:{description:'課程說明'},outline:[{id:'unit-1',title:'單元一',chapters:[{id:'ch-1',title:'第一章'}]}]};
     for(const body of [{...newCourse,price:999},{...newCourse,published:true},{...newCourse,pricingPending:false},{...newCourse,details:{price:999}},{...newCourse,details:{instructor:'冒名'}},{...newCourse,instructorId:'teacher-b'}])assert.equal((await isolatedAdmin(post('/api/instructor/course',body),enabled,teacher)).status,403);
     const created=await isolatedAdmin(post('/api/instructor/course',newCourse),enabled,teacher);assert.equal(created.status,200);const {id}=await created.json();
     let row=sqlite.prepare('SELECT data,published FROM courses WHERE id=?').get(id),stored=JSON.parse(row.data);
@@ -204,7 +257,7 @@ test('講師只管理本人課程，講師後台不回傳價格或管理資料',
     assert.equal((await isolatedAdmin(post('/api/instructor/course',update),enabled,other)).status,403);
     assert.equal((await isolatedAdmin(post('/api/instructor/course',update),enabled,teacher)).status,200);
     assert.equal((await isolatedAdmin(post('/api/instructor/course',update),enabled,teacher)).status,409);
-    row=sqlite.prepare('SELECT data,published FROM courses WHERE id=?').get(id);stored=JSON.parse(row.data);assert.equal(stored.price,0);assert.equal(stored.coachingPrice,0);assert.equal(row.published,0);assert.equal(stored.instructorUserId,'teacher-a');assert.equal(stored.chapters[0].units[0].title,'單元一');
+    row=sqlite.prepare('SELECT data,published FROM courses WHERE id=?').get(id);stored=JSON.parse(row.data);assert.equal(stored.price,0);assert.equal(stored.coachingPrice,0);assert.equal(row.published,0);assert.equal(stored.instructorUserId,'teacher-a');assert.equal(stored.courseUnits[0].chapters[0].title,'第一章');
     const adminCatalog=await (await isolatedAdmin(req('/api/catalog'),enabled,ctx())).json(),legacy=adminCatalog.courses.find(c=>c.id==='ai-starter');
     sqlite.prepare("UPDATE users SET active=0 WHERE id='teacher-b'").run();
     assert.equal((await isolatedAdmin(post('/api/course',{...legacy,instructorId:'teacher-b'}),enabled,ctx())).status,409);
