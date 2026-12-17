@@ -11,6 +11,20 @@ const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Co
 const json=(status,body)=>new Response(JSON.stringify(body),{status,headers:{...headers,'Content-Type':'application/json; charset=utf-8'}});
 const html=`<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>精五門隔離後台</title><style>body{font:16px system-ui;background:#f5f4f8;color:#242239;margin:0}header{background:#242039;color:white;padding:22px}main{max-width:1150px;margin:auto;padding:20px}section{background:white;border:1px solid #e0dfea;border-radius:12px;margin:20px 0;padding:20px}label{display:grid;gap:5px}form{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end;margin:15px 0}input,select,textarea,button{font:inherit;padding:9px;border:1px solid #c7c5d3;border-radius:6px}button{background:#463d77;color:white;cursor:pointer}button:disabled{opacity:.5}output{display:block;color:#524477}.notice{background:#fff2c5;padding:14px}.pager,.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}table{width:100%;border-collapse:collapse}th,td{padding:10px;border-bottom:1px solid #eee;text-align:left}.table-wrap{overflow:auto}.muted{color:#605e70}</style></head><body><header><h1>精五門隔離管理預覽</h1></header><main><div class="notice">僅供測試，請使用虛構資料；付款及實際發薪尚未啟用。</div>${quotePanel}${financePanel}</main></body></html>`;
 function siteOrigin(value){try{const u=new URL(value);return u.protocol==='https:'&&u.origin===value?u.origin:null}catch{return null}}
+const layoutCss=`
+*,*::before,*::after{box-sizing:border-box}
+main,section,form,label,output{min-width:0}
+form{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 18px;align-items:end}
+form label{min-width:0;align-self:end;overflow-wrap:anywhere}
+form input,form select,form textarea{display:block;width:100%;min-width:0;max-width:100%}
+form textarea{min-height:70px;resize:vertical}
+form button{min-width:0;max-width:100%;min-height:43px}
+form output{grid-column:1/-1;overflow-wrap:anywhere}
+#quote-list article{overflow-wrap:anywhere}
+#quote-list article button{margin:4px 6px 0 0}
+@media(max-width:850px){form{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){main{padding:12px}section{padding:16px}form{grid-template-columns:minmax(0,1fr)}form button{width:100%}}
+`;
 async function parseBody(request,origin){
   if(request.headers.get('Origin')!==origin||request.headers.get('X-PentaSkill-Client')!=='admin'||(request.headers.has('Sec-Fetch-Site')&&request.headers.get('Sec-Fetch-Site')!=='same-origin'))throw new AuthError('請從測試後台操作',403);
   if(!/^application\/json(?:\s*;|\s*$)/i.test(request.headers.get('Content-Type')??''))throw new AuthError('請使用 JSON 格式',415);
@@ -27,7 +41,7 @@ export async function previewAdmin(request,env,ctx){
     const actor=await db.prepare("SELECT id,email,name,role,active FROM users WHERE email=? AND role='admin' AND active=1").bind(email).first();if(!actor)throw new AuthError('未授權',403);
     const url=new URL(request.url);if(url.origin!==env.ADMIN_ORIGIN)throw new AuthError('未授權',403);
     if(request.method==='GET'){
-      if(url.pathname==='/')return new Response(html,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});
+      if(url.pathname==='/')return new Response(html.replace('</style>',layoutCss+'</style>'),{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});
       if(url.pathname==='/coaching-quote-ui.js'||url.pathname==='/finance-ui.js')return new Response(url.pathname==='/coaching-quote-ui.js'?quoteJs:financeJs,{headers:{...headers,'Content-Type':'text/javascript; charset=utf-8'}});
       if(url.pathname==='/api/members')return json(200,await new D1AuthStore(db).listMembers({search:url.searchParams.get('search')??'',page:url.searchParams.get('page')??1}));
       if(url.pathname==='/api/catalog')return json(200,await new LearningStore(db).catalog(true));
