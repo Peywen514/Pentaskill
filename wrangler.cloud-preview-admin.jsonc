@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pentaskill-cloud-preview-admin-20261217",
+  "main": "server/cloud-preview-admin.mjs",
+  "account_id": "5f00941cee2974d2bad768fc2bd8294c",
+  "compatibility_date": "2026-10-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "ADMIN_ORIGIN": "https://pentaskill-cloud-preview-admin-20261217.pey514514.workers.dev",
+    "QUOTE_SITE_ORIGIN": "https://pentaskill-cloud-preview-20261217.pey514514.workers.dev"
+  },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "pentaskill-cloud-preview-20261217",
+    "database_id": "56efc3d0-eabc-4565-ad1d-338af3b347cd"
+  }]
+}
