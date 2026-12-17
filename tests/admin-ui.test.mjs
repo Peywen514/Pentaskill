@@ -3,13 +3,12 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { html, js } from '../server/admin-isolated-ui.mjs';
 
-test('分類儲存後可重設表單，等待期間不重複提交',async()=>{
+test('課程分類選單可新增分類，保留未儲存課程內容且不重複提交',async()=>{
+  assert.doesNotMatch(html,/<h2>課程分類<\/h2>/);assert.match(html,/id="new-category-fields"/);
   const nodes=new Map();
-  const node=id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',disabled:false,value:'',addEventListener(type,fn){this[type]=fn},replaceChildren(){},append(){},scrollIntoView(){}});return nodes.get(id)};
+  const node=id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',disabled:false,value:'',addEventListener(type,fn){this[type]=fn},replaceChildren(){},append(){},scrollIntoView(){},focus(){}});return nodes.get(id)};
   const search=node('search');search.elements={search:{value:''},role:{value:''}};
-  const course=node('course');course.elements={categoryId:{value:'',replaceChildren(){},append(){}},instructorId:{value:'',disabled:true}};
-  const form=node('category'),submit={disabled:false};let resets=0;
-  form.elements={name:{value:'測試分類'}};form.querySelector=()=>submit;form.reset=()=>{resets++};
+  const course=node('course');course.elements={categoryId:node('category-select'),instructorId:{value:'',disabled:true},title:{value:'未儲存課程'}};
   let resolveWrite,posts=0,catalogs=0;
   const fetch=async path=>{
     if(path==='/api/category'){posts++;await new Promise(resolve=>{resolveWrite=resolve});return {ok:true,json:async()=>({id:'new'})}}
@@ -17,14 +16,13 @@ test('分類儲存後可重設表單，等待期間不重複提交',async()=>{
     return {ok:true,json:async()=>({total:0,pageSize:25,members:[]})};
   };
   vm.runInNewContext(js,{document:{getElementById:node,createElement:()=>({append(){}})},fetch,URLSearchParams,Intl,confirm:()=>true});
-  const event={currentTarget:form,preventDefault(){}};
-  const pending=form.submit(event);event.currentTarget=null;
-  assert.equal(submit.disabled,true);
-  await form.submit({currentTarget:form,preventDefault(){}});
+  course.elements.categoryId.value='__new_category__';course.elements.categoryId.change();assert.equal(node('new-category-fields').hidden,false);
+  node('new-category-name').value='測試分類';const pending=node('new-category-save').click();
+  assert.equal(node('new-category-save').disabled,true);
+  await node('new-category-save').click();
   assert.equal(posts,1);
   resolveWrite();await pending;
-  assert.equal(resets,1);assert.equal(submit.disabled,false);
-  assert.equal(node('category-message').textContent,'分類已新增。');
+  assert.equal(course.elements.title.value,'未儲存課程');assert.equal(course.elements.categoryId.value,'new');assert.equal(node('new-category-fields').hidden,true);
   assert.equal(catalogs,2);
 });
 
@@ -35,7 +33,7 @@ test('課程儲存期間拒絕重複送出與切換表單',async()=>{
   const category=node('category');category.elements={name:{value:''}};
   const form=node('course'),fields=['title','categoryId','stage','price','coachingPrice','published','subtitle','description','instructor','duration','lessons','instructorId','confirmPricing'];
   const values=['測試課程名稱','cat','0','100','200','false','','','','','','',''];
-  const controls=fields.map((name,i)=>({value:values[i],disabled:false,...(['categoryId','instructorId'].includes(name)?{replaceChildren(){},append(){}}:{})}));
+  const controls=fields.map((name,i)=>({value:values[i],disabled:false,...(['categoryId','instructorId'].includes(name)?{replaceChildren(){},append(){},addEventListener(){}}:{})}));
   for(let i=0;i<fields.length;i++)controls[fields[i]]=controls[i];
   form.elements=controls;let resets=0;form.reset=()=>{resets++};
   controls.description.value='課程介紹';controls.lessons.value='3';let resolveWrite,posts=0,sent;
@@ -60,7 +58,7 @@ test('會員搜尋較慢的舊回應不覆蓋新搜尋結果',async()=>{
   const nodes=new Map();
   const node=id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',disabled:false,value:'',addEventListener(type,fn){this[type]=fn},replaceChildren(){},append(){},scrollIntoView(){}});return nodes.get(id)};
   const search=node('search');search.elements={search:{value:''},role:{value:''}};
-  node('course').elements={categoryId:{value:'',replaceChildren(){},append(){}},instructorId:{value:'',disabled:true}};
+  node('course').elements={categoryId:{value:'',replaceChildren(){},append(){},addEventListener(){}},instructorId:{value:'',disabled:true}};
   node('category').elements={name:{value:''}};
   const requests=[];
   const fetch=async path=>{
@@ -82,7 +80,7 @@ test('新增會員表單送出一次並在成功後清除密碼',async()=>{
   const nodes=new Map();
   const node=id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',disabled:false,value:'',addEventListener(type,fn){this[type]=fn},replaceChildren(){},append(){},scrollIntoView(){}});return nodes.get(id)};
   const search=node('search');search.elements={search:{value:''},role:{value:''}};search.reset=()=>{};
-  node('course').elements={categoryId:{value:'',replaceChildren(){},append(){}},instructorId:{value:'',disabled:true}};node('category').elements={name:{value:''}};
+  node('course').elements={categoryId:{value:'',replaceChildren(){},append(){},addEventListener(){}},instructorId:{value:'',disabled:true}};node('category').elements={name:{value:''}};
   const form=node('member-create'),fields=['name','email','role','password'],values=['測試會員','test@example.test','student','synthetic-password'];
   const controls=fields.map((name,i)=>({value:values[i],disabled:false}));for(let i=0;i<fields.length;i++)controls[fields[i]]=controls[i];
   const button={disabled:false};controls.push(button);form.elements=controls;form.querySelector=()=>button;form.reset=()=>{controls.password.value=''};

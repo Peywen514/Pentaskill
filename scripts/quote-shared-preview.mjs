@@ -1,0 +1,37 @@
+// Isolated local-only shared in-memory database. Never use for real accounts.
+import {createServer} from 'node:http';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
+import {resolve,sep,extname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {D1AuthStore} from '../server/d1-store.mjs';
+import {workerApi} from '../server/worker.mjs';
+import {isolatedAdmin} from '../server/admin-isolated.mjs';
+
+const sitePort=Number(process.argv[2]??4193),adminPort=Number(process.argv[3]??4194),siteOrigin=`http://127.0.0.1:${sitePort}`,adminOrigin=`http://127.0.0.1:${adminPort}`;
+if(![sitePort,adminPort].every(port=>Number.isInteger(port)&&port>=1024&&port<=65535&&port!==4175)||sitePort===adminPort)throw Error('Invalid preview ports');
+const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
+const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');
+for(const name of ['0001_members.sql','0002_learning.sql','0003_initial_catalog.sql','0004_ecpay_orders.sql','0005_course_favorites.sql','0006_course_videos.sql','0008_coaching_quotes.sql'])sqlite.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+sqlite.prepare('INSERT INTO users(id,email,name,password_hash,role,active,created_at) VALUES (?,?,?,?,?,?,?)').run('preview-admin','admin@example.test','測試管理員','unusable','admin',1,Date.now());
+const db={prepare(sql){return {values:[],bind(...values){this.values=values;return this},async first(){return sqlite.prepare(sql).get(...this.values)??null},async all(){return {results:sqlite.prepare(sql).all(...this.values)}},async run(){const result=sqlite.prepare(sql).run(...this.values);return {success:true,meta:{changes:result.changes}}}}},async batch(statements){sqlite.exec('BEGIN');try{const out=[];for(const statement of statements)out.push(await statement.all());sqlite.exec('COMMIT');return out}catch(error){sqlite.exec('ROLLBACK');throw error}}};
+const store=new D1AuthStore(db),siteEnv={DB:db,COACHING_QUOTES_ENABLED:'true'},adminEnv={DB:db,ADMIN_EMAIL:'admin@example.test',ADMIN_ACCESS_AUD:'local-test',ADMIN_ORIGIN:adminOrigin,COACHING_QUOTES_ENABLED:'true',QUOTE_SITE_ORIGIN:siteOrigin},ctx={access:{aud:'local-test',getIdentity:async()=>({email:'admin@example.test'})}};
+const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.jpeg':'image/jpeg'};
+async function requestFrom(req,origin){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>32768)throw Error('Request too large');chunks.push(chunk)}const options={method:req.method,headers:req.headers};if(!['GET','HEAD'].includes(req.method))options.body=Buffer.concat(chunks);return new Request(origin+req.url,options)}
+async function send(res,response){res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()))}
+createServer(async(req,res)=>{try{
+  if(req.headers.host!==`127.0.0.1:${adminPort}`||!['GET','POST'].includes(req.method)){res.writeHead(403).end();return}
+  await send(res,await isolatedAdmin(await requestFrom(req,adminOrigin),adminEnv,ctx));
+}catch{res.writeHead(500).end('Preview error')}}).listen(adminPort,'127.0.0.1',()=>console.log(`Admin preview: ${adminOrigin}/`));
+createServer(async(req,res)=>{try{
+  if(req.headers.host!==`127.0.0.1:${sitePort}`){res.writeHead(403).end();return}
+  const url=new URL(req.url,siteOrigin);
+  if(url.pathname.startsWith('/api/')){await send(res,await workerApi(await requestFrom(req,siteOrigin),store,siteEnv));return}
+  if(req.method!=='GET'){res.writeHead(405).end();return}
+  let pathname;try{pathname=decodeURIComponent(url.pathname)}catch{res.writeHead(400).end();return}if(pathname==='/')pathname='/index.html';
+  if(!(pathname==='/index.html'||pathname.startsWith('/src/')||pathname.startsWith('/assets/'))||pathname.includes('\\')||pathname.split('/').some(part=>part.startsWith('.'))){res.writeHead(404).end();return}
+  const target=resolve(root,'.'+pathname);if(!target.startsWith(root+sep)){res.writeHead(404).end();return}
+  let data=await readFile(target);if(pathname==='/index.html')data=Buffer.from(data.toString('utf8').replace('<body>','<body><div style="background:#fff4d8;color:#29213d;padding:10px;text-align:center;font:14px system-ui">本機隔離測試：請使用虛構資料。資料在服務停止時清除；不會付款或送出諮詢。</div>'));
+  res.writeHead(200,{'Content-Type':types[extname(pathname).toLowerCase()]??'application/octet-stream','Cache-Control':'no-store'}).end(data);
+}catch{res.writeHead(404).end('Not found')}}).listen(sitePort,'127.0.0.1',()=>console.log(`Student preview: ${siteOrigin}/`));

@@ -6,6 +6,26 @@ async function requireAccess(db,user,courseId){
   const access=await db.prepare('SELECT 1 AS found FROM course_entitlements WHERE user_id=? AND course_id=? AND revoked_at IS NULL UNION ALL SELECT 1 AS found FROM payment_entitlements WHERE user_id=? AND course_id=? AND revoked_at IS NULL LIMIT 1').bind(user.id,courseId,user.id,courseId).first();
   if(!access)throw new AuthError('尚未取得課程觀看權限',403);
 }
+export async function courseVideoOutline(db,user,courseId,env){
+  checkEnabled(env);
+  if(!validId(courseId))throw new AuthError('課程不正確');
+  await requireAccess(db,user,courseId);
+  const host=env.STREAM_PLAYER_HOST;
+  if(typeof host!=='string'||!/^customer-[a-z0-9]+\.cloudflarestream\.com$/.test(host))throw new AuthError('影片播放設定不完整',503);
+  const row=await db.prepare('SELECT data FROM courses WHERE id=?').bind(courseId).first();
+  if(!row)throw new AuthError('課程不存在',404);
+  const data=JSON.parse(row.data),units=data.courseUnits;
+  if(!Array.isArray(units)||units.length>30)throw new AuthError('課程章節尚未提供',404);
+  const seen=new Set();let count=0;
+  const outline=units.map(unit=>{
+    if(!unit||!validId(unit.id)||typeof unit.title!=='string'||unit.title.length>80||!Array.isArray(unit.chapters))throw new AuthError('課程章節格式不正確',503);
+    return {id:unit.id,title:unit.title,chapters:unit.chapters.map(chapter=>{
+      if(!chapter||!validId(chapter.id)||seen.has(chapter.id)||typeof chapter.title!=='string'||chapter.title.length>80||++count>100)throw new AuthError('課程章節格式不正確',503);
+      seen.add(chapter.id);return {id:chapter.id,title:chapter.title};
+    })};
+  });
+  return {title:typeof data.title==='string'?data.title.slice(0,80):'課程',units:outline,playerHost:host};
+}
 // Disabled unless explicitly configured; do not expose provider IDs in catalog data.
 export async function authorizeVideo(db,user,courseId,chapterId,env,now=Date.now()) {
   checkEnabled(env);

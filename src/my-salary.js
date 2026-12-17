@@ -1,0 +1,9 @@
+export async function mountMySalary(parent,request){
+  const now=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
+  let first;try{first=await request('/api/finance/my-salary?month='+encodeURIComponent(now))}catch{return}
+  if(!parent.isConnected||!first.eligible)return;
+  const panel=document.createElement('section');panel.className='panel';panel.innerHTML='<h2>我的薪資</h2><label class="field">月份<input type="month"></label><p role="status"></p><div></div>';
+  parent.prepend(panel);const month=panel.querySelector('input'),status=panel.querySelector('[role=status]'),list=panel.querySelector('div');month.value=now;let sequence=0;
+  function show(data){list.replaceChildren();status.textContent=data.records.length?'':'這個月尚無薪資紀錄。';for(const record of data.records){const row=document.createElement('div'),title=document.createElement('strong'),amount=document.createElement('span'),note=document.createElement('p');row.className='order-item';title.textContent=record.kind==='instructor'?(record.payMethod==='hourly'?'講師鐘點費':record.payMethod==='share'?'錄播課程分潤':'講師薪資'):'員工薪資';amount.textContent='NT$ '+new Intl.NumberFormat('zh-TW').format(record.amount);const detail=record.payMethod==='hourly'?'時數 '+Math.floor(record.workedMinutes/60)+' 小時 '+record.workedMinutes%60+' 分鐘；每小時 NT$ '+new Intl.NumberFormat('zh-TW').format(record.hourlyRate):'';note.textContent=[record.courseTitle||'',detail,record.note||''].filter(Boolean).join(' · ');row.append(title,amount,note);list.append(row)}}
+  month.addEventListener('change',async()=>{const version=++sequence;list.replaceChildren();status.textContent='正在載入…';try{const data=await request('/api/finance/my-salary?month='+encodeURIComponent(month.value));if(panel.isConnected&&version===sequence)show(data)}catch(error){if(panel.isConnected&&version===sequence)status.textContent=error.message||'暫時無法載入薪資資料。'}});show(first);
+}

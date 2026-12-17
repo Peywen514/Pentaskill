@@ -3,6 +3,9 @@ import { assess, awardQuest, experience, pricePlan, createPreviewOrder, validate
 import { account, authAvailable, refreshSession, signOut, request, homeFor, roleLabel, updateAccountNav, mountAuth } from './auth.js';
 import { mountCloudAdmin } from './cloud-admin.js';
 import { confirmPurchase } from './purchase-dialog.js';
+import { mountPurchaseActions } from './purchase-actions.js';
+import { mountCoursePlayer } from './course-player.js';
+import { mountMySalary } from './my-salary.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -34,7 +37,7 @@ try {
   if (saved?.version === 1) {
     if (Array.isArray(saved.completed)) state.completed = [...new Set(saved.completed.filter(id => stages.some(s => s.id === id)))];
     if (Array.isArray(saved.answers)) { try { state.assessment = assess(saved.answers); state.answers = saved.answers; } catch {} }
-    if (Array.isArray(saved.orders)) state.orders = saved.orders.filter(o => o.status === 'preview_draft' && !o.paid && initialCourses.some(c => c.id === o.courseId)).slice(-20);
+    if (Array.isArray(saved.orders)) state.orders = saved.orders.filter(o => o && o.status === 'preview_draft' && !o.paid && typeof o.id === 'string' && typeof o.courseId === 'string' && ['recorded','coaching'].includes(o.kind) && Number.isSafeInteger(o.amount) && o.amount >= 0).slice(-20);
     if (Array.isArray(saved.bookings)) state.bookings = saved.bookings.filter(b => b.status === 'preview_request' && typeof b.date === 'string' && typeof b.topic === 'string').slice(-20);
     if (Number.isFinite(saved.progress)) state.progress = Math.min(100, Math.max(0, saved.progress));
     if (Array.isArray(saved.courses)) {
@@ -53,7 +56,9 @@ const courseById = id => { const c = (publishedCatalog ?? state.courses).find(c 
 function save() {
   try { localStorage.setItem(storageKey, JSON.stringify({ ...state, version: 1 })); }
   catch { storageAvailable = false; toast('瀏覽器無法保存紀錄；本次操作僅保留到頁面關閉。'); }
+  updateCartCount();
 }
+function updateCartCount() { const count=$('#cart-count'),link=$('.cart-link');if(count)count.textContent=String(state.orders.length);if(link)link.setAttribute('aria-label',`購物車，${state.orders.length} 個方案`); }
 function toast(text) { const el = $('#toast'); el.textContent = text; el.classList.add('visible'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('visible'), 4500); }
 function openDialog(html) { content.innerHTML = html; if (!modal.open) modal.showModal(); }
 function closeDialog() { modal.close(); }
@@ -216,11 +221,11 @@ function renderCatalog() { $('#catalog-grid').innerHTML = filtered().map(courseC
 function detail(id) {
   const c = courseById(id);
   if (!c?.published) { main.innerHTML = '<div class="wrap section"><div class="empty">這門課目前未上架。<a class="text-link" href="#courses">回到課程商城 →</a></div></div>'; return; }
-  main.innerHTML = `<div class="wrap"><div class="page-heading"><a href="#courses" class="text-link">← 所有課程</a><p class="section-kicker">LEVEL 0${c.stage + 1} / ${escape(c.category)}</p><h1>${escape(c.title)}</h1><p>${escape(c.description)}</p></div><div class="two-col"><div>${courseVisual(c, 'course-detail-art')}<div class="panel"><h3>練完這堂課，你可以……</h3><ul>${c.outcomes.map(s => `<li>${escape(s)}</li>`).join('')}</ul><p>${escape(c.duration)} · ${c.lessons} 個單元 · ${escape(c.instructor)}</p><button class="text-link" data-action="video">先看一段播放示範 →</button></div></div><div class="panel"><span class="section-kicker">CHOOSE YOUR LEARNING PACE</span><h3>選一種，適合自己的學法。</h3>${planChoices(c)}<p class="note">陪跑方案包含本課程錄播＋${c.credits} 堂 60 分鐘 Zoom 個教。錄播方案不含個教；遊戲 XP 不作現金折抵。價格為待確認的示範價格。</p><button class="text-link" type="button" data-action="consultation" data-id="${escape(c.id)}">需要客製化安排專屬課堂數，請聯絡我們 →</button></div></div></div>`;
+  main.innerHTML = `<div class="wrap"><div class="page-heading"><a href="#courses" class="text-link">← 所有課程</a><p class="section-kicker">LEVEL 0${c.stage + 1} / ${escape(c.category)}</p><h1>${escape(c.title)}</h1><p>${escape(c.description)}</p></div><div class="two-col"><div>${courseVisual(c, 'course-detail-art')}<div class="panel"><h3>練完這堂課，你可以……</h3><ul>${c.outcomes.map(s => `<li>${escape(s)}</li>`).join('')}</ul><p>${escape(c.duration)} · ${c.lessons} 個單元 · ${escape(c.instructor)}</p><button class="text-link" data-action="video">先看一段播放示範 →</button></div></div><div class="panel"><span class="section-kicker">CHOOSE YOUR LEARNING PACE</span><h3>想學會，也想真的做出來？</h3>${planChoices(c)}<p class="note">依你的程度與目標，安排最適合的 1 對 1 陪跑，學習更有效率。</p><a class="text-link magnifier-link" href="#consultation/${escape(c.id)}" data-action="consultation" data-id="${escape(c.id)}" aria-label="了解適合你的陪跑專案"><span class="course-link-label">了解適合你的陪跑專案</span><span class="magnifier-glass" aria-hidden="true"></span></a></div></div></div>`;
   const page=main.querySelector('.two-col > .panel');
-  request('/api/payments/status').then(status=>{if(!page?.isConnected||!status.stageAvailable)return;const box=document.createElement('div');box.className='note warn';const text=document.createElement('p');const button=document.createElement('button');button.type='button';button.className='button button-outline';button.dataset.action='stage-checkout';button.dataset.id=c.id;button.textContent='前往綠界測試付款';const update=()=>{const coaching=page.querySelector('input[name="plan"]:checked')?.value==='coaching';button.disabled=coaching;text.textContent=coaching?'陪跑方案測試付款尚未開放，請先選擇錄播自學。':'綠界測試環境：只用於測試錄播方案，不會進行正式收款。'};page.querySelectorAll('input[name="plan"]').forEach(input=>input.addEventListener('change',update));update();box.append(text,button);page.append(box)}).catch(()=>{});
+  mountPurchaseActions(page,c.id,()=>request('/api/payments/status'));
 }
-function planChoices(c) { return `<div class="plan-options"><label class="plan-option"><input type="radio" name="plan" value="recorded" checked> 錄播自學<strong>${money(c.price)}</strong><small>本課程所有錄播單元<br>依自己的步調練習<br>不含個教堂數</small></label><label class="plan-option"><input type="radio" name="plan" value="coaching"> 業師陪跑<strong>${money(c.coachingPrice)}</strong><small>錄播課程＋${c.credits} 堂個教<br>每堂 60 分鐘，Zoom 進行<br>以付款後核發的堂數預約</small></label></div>`; }
+function planChoices(c) { return `<div class="plan-options"><label class="plan-option"><input type="radio" name="plan" value="recorded" checked> 錄播自學<strong>${money(c.price)}</strong><small>完整錄播課程，依自己的步調學習</small></label><label class="plan-option"><input type="radio" name="plan" value="coaching"> 錄播課程＋1 對 1 個教<strong>????</strong><small>依個人程度與需求，安排適合的陪跑服務</small></label></div>`; }
 function consultation(id){
   const course=courseById(id);if(!course?.published)return;
   openDialog(`<span class="section-kicker">CUSTOM LEARNING</span><h2 id="modal-title" class="modal-heading">學習需求與客製化諮詢</h2><p class="modal-subtitle">告訴我們您的學習需求，我們將依您提供的聯絡方式回覆。</p><form id="consultation-form" class="form-grid"><label class="field">姓名／稱呼<input name="name" required maxlength="50" autocomplete="name"></label><label class="field">聯絡電話<input name="phone" type="tel" required maxlength="40" autocomplete="tel"></label><label class="field">電子郵件<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label class="field">諮詢課程<input name="course" required maxlength="160" value="${escape(course.title)}" readonly></label><label class="field">目前身分<select name="identity"><option>上班族</option><option>在學學生／應屆畢業生</option><option>待業中</option><option>自由接案／創業</option><option>其他</option></select></label><label class="field">核心學習目標<select name="goal"><option>職場技能提升</option><option>轉職</option><option>接案／作品集</option><option>興趣探索</option><option>其他</option></select></label><label class="field">目前的實務基礎<select name="experience"><option>零基礎</option><option>曾自學，想加強實作</option><option>已有基礎，希望進一步精進</option></select></label><label class="field">每週預計投入時間<select name="timePerWeek"><option>1～3 小時</option><option>4～8 小時</option><option>9 小時以上</option></select></label><label class="field">希望優先協助<select name="priorityHelp"><option>了解課程與安排</option><option>解決使用工具遇到的問題</option><option>其他</option></select></label><label class="field">想補充的需求（選填）<textarea name="notes" rows="3" maxlength="1000" placeholder="例如：希望安排的堂數、方便聯絡時間"></textarea></label><p class="note">送出後，我們會使用您提供的資料聯絡您。</p><div class="modal-actions"><button class="button" type="submit">送出諮詢</button><a class="social-btn social-line" href="https://lin.ee/yq4lFuv" target="_blank" rel="noopener noreferrer" aria-label="透過 LINE 聯絡我們" title="透過 LINE 聯絡我們"><img src="assets/line.svg" alt="" width="23" height="23"></a></div><p class="error-text" id="consultation-message" role="status"></p></form>`);
@@ -290,6 +295,28 @@ function quest(index) {
   openDialog(`<span class="section-kicker">${stages[index].name} · 暖身任務</span><h2 id="modal-title" class="modal-heading">${q.title}</h2><p>${q.question}</p><div class="quiz-options">${q.choices.map((a, i) => `<button class="quiz-option" data-action="quest-answer" data-stage="${index}" data-answer="${i}"><span class="quiz-letter">${'ABC'[i]}</span>${a}</button>`).join('')}</div><div id="quest-feedback" aria-live="polite"></div>`);
 }
 
+function cart() {
+  const items=state.orders.slice().reverse().map(order=>{
+    const course=courseById(order.courseId);
+    const title=course?.title ?? '課程資料暫時無法取得';
+    const plan=order.kind==='coaching'?'錄播課程＋1 對 1 個教':'錄播自學';
+    const price=order.kind==='coaching'?'????':money(order.amount);
+    const link=course?.published?`<a class="text-link" href="#course/${encodeURIComponent(order.courseId)}">查看課程與結帳 →</a>`:'<span class="muted">課程目前無法購買</span>';
+    return `<article class="cart-item"><div><h2>${escape(title)}</h2><p>${plan}</p><strong>${price}</strong></div><div class="cart-item-actions">${link}<button type="button" class="text-link cart-remove" data-action="remove-cart" data-id="${escape(order.id)}" aria-label="移除 ${escape(title)}">移除</button></div></article>`;
+  }).join('');
+  main.innerHTML=`<div class="wrap cart-page"><div class="page-heading"><span class="eyebrow">YOUR SELECTION</span><h1>購物車</h1><p>把想學的課程先放在這裡，準備好了再繼續。</p></div><section class="panel cart-panel">${items || '<div class="empty">購物車目前是空的。<br><a class="text-link" href="#courses">探索適合的課程 →</a></div>'}</section><p class="note">購物車內容目前保存在這台瀏覽器，尚未付款或開通課程。錄播課程請進入課程頁進行測試結帳；陪跑方案價格與付款方式尚待確認。</p><a class="button button-outline" href="#courses">繼續探索課程</a></div>`;
+}
+async function coachingQuote(id) {
+  main.innerHTML='<div class="wrap personal-quote-page"><div class="personal-quote-heading"><span class="section-kicker">A PLAN MADE FOR YOU</span><h1>你的專屬陪跑方案</h1><p>依照你的學習目標，為你安排適合的練習與陪伴。</p></div><section class="personal-quote-card" id="coaching-quote"><p role="status">正在載入報價…</p></section></div>';
+  const panel=$('#coaching-quote');
+  try {
+    const quote=await request('/api/coaching-quote?id='+encodeURIComponent(id));
+    if(!panel.isConnected)return;
+    const expiry=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'medium',timeStyle:'short'}).format(new Date(quote.expiresAt));
+    const plan=[quote.courseId?'錄播課程':'',quote.credits>0?'1 對 1 個教':''].filter(Boolean).join(' ＋ ');
+    panel.innerHTML=`<div class="personal-quote-top"><div><span class="personal-quote-tag">專屬方案</span><h2>${escape(quote.courseTitle||'專屬個教方案')}</h2><p>${escape(plan)}</p></div><span class="personal-quote-symbol" aria-hidden="true">✦</span></div><div class="personal-quote-content"><h3>為你安排的學習內容</h3><p class="personal-quote-description">${escape(quote.description)}</p><div class="personal-quote-details">${quote.courseId?`<div><span>錄播課程</span><strong>${escape(quote.courseTitle)}</strong></div>`:''}${quote.credits>0?`<div><span>個教堂數</span><strong>${escape(quote.credits)} 堂</strong></div>`:''}<div><span>報價有效至</span><strong>${escape(expiry)}</strong><small>台北時間</small></div></div><div class="personal-quote-total"><div><span>專屬報價</span><strong>${money(quote.amount)}</strong></div><button class="button" type="button" disabled>確認方案並結帳</button></div><p class="personal-quote-note">目前為測試預覽，陪跑結帳功能尚在建置中；尚未付款或開通課程。</p></div>`;
+  } catch(error) { if(panel.isConnected)panel.innerHTML=`<p role="alert">${escape(error.message)}</p>`; }
+}
 function member() {
   const progress = Math.round(state.progress), xp = experience(state.completed), c = initialCourses[0];
   main.innerHTML = `<div class="wrap"><div class="page-heading"><span class="eyebrow">A LITTLE PROGRESS, EVERY DAY</span><h1>歡迎回來，${escape(account.name)}。</h1><p>不用一步到位。今天再前進一小步，就很好。</p></div><div class="account-summary"><span>${escape(account.email)}</span><span class="pill">${roleLabel(account.role)}</span></div><div class="member-layout"><aside class="panel member-side"><div class="avatar" aria-hidden="true">✦</div><h3>${escape(account.name)}</h3><span class="pill">${roleLabel(account.role)}</span><div class="side-links"><a href="#member">◷ 我的學習紀錄</a><a href="#map">⚑ 地圖與成就</a><a href="#coaching">◎ 個教預約</a><button class="text-link" data-action="reset">清除這台裝置的體驗紀錄</button></div></aside><div><div class="stats-grid"><div class="stat"><strong>${xp}<small> XP</small></strong><span>累積學習經驗</span></div><div class="stat"><strong>${state.completed.length}<small> / 4</small></strong><span>已完成暖身任務</span></div><div class="stat"><strong>${state.bookings.length}</strong><span>體驗預約草稿</span></div></div><h3>繼續你的學習</h3><div class="continue-card">${courseVisual(c)}<div class="continue-copy"><span class="section-kicker">免費播放體驗 · 不代表已購課</span><h3>先感受一下，自己的學習節奏。</h3><p class="muted" style="font-size:14px;margin-bottom:0">使用公開示範影片體驗播放與進度記憶。</p><div class="progress-track"><span style="width:${progress}%"></span></div><button class="button button-small" data-action="video">${progress > 0 && progress < 100 ? '接續播放' : '開啟播放體驗'} ↗</button><small class="muted"> 已看 ${progress}%</small></div></div><div class="two-col"><div class="panel"><h3>我的方案草稿</h3>${state.orders.length ? state.orders.slice().reverse().map(o => `<div class="order-item"><strong>${escape(courseById(o.courseId)?.title)}</strong>${o.kind === 'coaching' ? '錄播＋個教' : '錄播自學'} · ${money(o.amount)}<br><small>草稿 · 未付款 · 未開通授權</small></div>`).join('') : '<div class="empty">還沒有方案草稿。<br><a class="text-link" href="#courses">探索適合的課程 →</a></div>'}</div><div class="panel"><h3>下一站，去哪裡？</h3><p>${state.assessment ? `你的推薦起點是「${stages[state.assessment.stage].name}」，先挑戰一個暖身任務吧。` : '先用 6 道情境題找到學習起點，再挑選適合自己的課程。'}</p><a href="#map" class="button button-outline">前往學習地圖 ↗</a></div></div><p class="note">${storageAvailable ? '帳號已登入。這些學習體驗與草稿紀錄目前僅存於本機，尚未跨裝置同步。' : '目前瀏覽器儲存不可用，體驗紀錄只會保留到頁面關閉。'}</p></div></div></div>`;
@@ -299,7 +326,7 @@ async function mountMyCourses() {
   const parent = $('.member-layout > div'); if (!parent) return;
   parent.querySelector('[data-my-courses]')?.remove();
   const panel = document.createElement('section'); panel.className='panel';panel.dataset.myCourses=''; panel.innerHTML='<h2>我的課程</h2><p role="status">正在載入課程授權…</p>'; parent.prepend(panel);
-  try { const data=await request('/api/my-courses'); if(!panel.isConnected)return; const status=panel.querySelector('p'); if(!data.courses.length){status.textContent='目前沒有已開通的課程。';return;} status.remove(); for(const c of data.courses){const row=document.createElement('div');row.className='order-item';const title=document.createElement('strong');title.textContent=c.title;const meta=document.createElement('span');meta.textContent=`已開通 · 進度 ${c.progress}%`;row.append(title,meta);panel.append(row);} } catch(error){if(panel.isConnected)panel.querySelector('p').textContent=`無法載入課程：${error.message}`;}
+  try { const data=await request('/api/my-courses'); if(!panel.isConnected)return; const status=panel.querySelector('p'); if(!data.courses.length){status.textContent='目前沒有已開通的課程。';return;} status.remove(); for(const c of data.courses){const row=document.createElement('div');row.className='order-item';const title=document.createElement('strong');title.textContent=c.title;const meta=document.createElement('span');meta.textContent=`已開通 · 進度 ${c.progress}%`;const link=document.createElement('a');link.className='text-link';link.href=`#learn/${encodeURIComponent(c.id)}`;link.textContent='開始上課 →';row.append(title,meta,link);panel.append(row);} } catch(error){if(panel.isConnected)panel.querySelector('p').textContent=`無法載入課程：${error.message}`;}
 }
 async function mountPaymentOrders() {
   const parent=$('.member-layout > div');if(!parent)return;
@@ -378,6 +405,7 @@ function activateAccountDrafts() {
   if (key !== storageKey) { readDrafts(key); mapStage = state.assessment?.stage ?? 0; }
   if (!account) favoriteIds.clear();
   updateAccountNav();
+  updateCartCount();
 }
 function loginPage(destination = returnAfterLogin, mode = 'login') {
   returnAfterLogin = destination;
@@ -385,7 +413,7 @@ function loginPage(destination = returnAfterLogin, mode = 'login') {
     activateAccountDrafts();
     try { await loadLearning(); } catch { toast('學習紀錄暫時無法載入，請稍後重試。'); }
     const destinationAllowed = (!['admin','members'].includes(returnAfterLogin) || user.role === 'admin') && (returnAfterLogin !== 'instructor' || ['instructor','admin'].includes(user.role));
-    const target = destinationAllowed && ['member','admin','instructor','members'].includes(returnAfterLogin) ? returnAfterLogin : homeFor(user);
+    const target = destinationAllowed && (['member','admin','instructor','members'].includes(returnAfterLogin) || /^quote\/[0-9a-f-]{36}$/i.test(returnAfterLogin??'')) ? returnAfterLogin : homeFor(user);
     if (location.hash === `#${target}`) await route(); else location.hash = target;
     toast(`登入成功，歡迎回來，${user.name}！`);
   } });
@@ -404,9 +432,9 @@ async function route() {
   const oldVideo = $('#learning-video'); if (oldVideo) oldVideo.pause();
   stopCarousel(); if (modal.open) closeDialog();
   const [page = 'home', id] = location.hash.slice(1).split('/');
-  if (['member','admin','instructor','members'].includes(page)) {
+  if (['member','admin','instructor','members','learn','quote'].includes(page)) {
     if (!authReady) { main.innerHTML = '<div class="wrap section"><p role="status">正在確認登入狀態…</p></div>'; return; }
-    if (!account) { loginPage(page); return; }
+    if (!account) { loginPage(page==='quote' ? `quote/${id??''}` : page); return; }
     try {
       await request(['admin','members'].includes(page) ? '/api/admin/status' : page === 'instructor' ? '/api/instructor/status' : '/api/workspace');
       if (version !== routeVersion) return;
@@ -419,10 +447,11 @@ async function route() {
     }
   }
   $$('[data-nav]').forEach(a => { const active = a.dataset.nav === page || (page === 'course' && a.dataset.nav === 'courses'); a.classList.toggle('active', active); if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  const handlers = { home, courses: catalog, map, member, coaching, admin, members, instructor, video, login: () => account ? member() : loginPage(), register: () => account ? member() : loginPage(returnAfterLogin, 'register'), course: () => detail(id) };
+  const handlers = { home, courses: catalog, map, member, cart, coaching, admin, members, instructor, video, quote: () => coachingQuote(id), learn: () => mountCoursePlayer(main,id,request), login: () => account ? member() : loginPage(), register: () => account ? member() : loginPage(returnAfterLogin, 'register'), course: () => detail(id) };
   (handlers[page] ?? home)();
   if(page==='member') {mountMyCourses();mountPaymentOrders();}
-  document.title = `${({ home: '學得精 • 學得快 • 學得好', courses: '探索課程', map: 'AI 學習地圖', member: '我的學習', coaching: '1 對 1 個教', admin: '管理中心', members: '會員資料', instructor: '講師專區', login: '會員登入', register: '加入會員', video: '影片學習體驗', course: '課程介紹' })[page] ?? '首頁'}｜精五門 PentaSkill`;
+  if(page==='member'||page==='instructor'){const parent=page==='member'?$('.member-layout > div'):$('.wrap',main);if(parent)mountMySalary(parent,request);}
+  document.title = `${({ home: '學得精 • 學得快 • 學得好', courses: '探索課程', map: 'AI 學習地圖', member: '我的學習', cart: '購物車', coaching: '1 對 1 個教', admin: '管理中心', members: '會員資料', instructor: '講師專區', login: '會員登入', register: '加入會員', video: '影片學習體驗', course: '課程介紹' })[page] ?? '首頁'}｜精五門 PentaSkill`;
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 window.addEventListener('hashchange', () => { route(); main.focus({ preventScroll: true }); });
@@ -459,6 +488,8 @@ document.addEventListener('click', async e => {
     if (correct) { $$('[data-action="quest-answer"]', content).forEach(b => b.disabled = true); const go = document.createElement('button'); go.className = 'button'; go.style.marginTop = '18px'; go.textContent = '回到學習地圖 ↗'; go.dataset.action = 'quiz-go-map'; feedback.after(go); }
   }
   if (a === 'order') previewOrder(id);
+  if (a === 'add-cart') { const c=courseById(id);if(!c?.published)return;const kind=$('input[name="plan"]:checked',main)?.value??'recorded',existing=state.orders.some(o=>o.courseId===id&&o.kind===kind&&o.amount===pricePlan(c,kind).amount);if(!existing)state.orders.push(createPreviewOrder(c,kind,crypto.randomUUID()));save();toast(existing?'此方案已在購物車中。':'已加入購物車。'); }
+  if (a === 'remove-cart') { state.orders=state.orders.filter(order=>order.id!==id);save();cart();toast('已從購物車移除。'); }
   if (a === 'consultation') consultation(id);
   if (a === 'stage-checkout') {
     if (!account) { toast('請先登入，再進行綠界測試付款。'); location.hash='login'; return; }
@@ -478,6 +509,7 @@ document.addEventListener('click', async e => {
   if (a === 'reset') openDialog('<h2 id="modal-title" class="modal-heading">清除這台裝置的體驗紀錄？</h2><p class="modal-subtitle">會清除測驗結果、XP、播放進度、方案與預約草稿，並還原課程示範資料。</p><div class="modal-actions"><button class="button" data-action="confirm-reset">確認清除</button><button class="button button-outline" data-action="close-modal">保留紀錄</button></div>');
   if (a === 'confirm-reset') { state = { completed: [], assessment: null, orders: [], bookings: [], progress: 0, courses: structuredClone(initialCourses) }; save(); mapStage = 0; closeDialog(); member(); toast('這台裝置的體驗紀錄已清除。'); }
 });
+updateCartCount();
 route();
 Promise.allSettled([loadCatalog(), refreshSession()]).then(async results => { authReady = true; activateAccountDrafts(); if (account) { try { await loadLearning(); } catch { toast('學習紀錄暫時無法載入，請稍後重試。'); } } if (results[0].status === 'rejected') toast('課程資料暫時無法載入，正在顯示示範資料。'); route(); });
 window.addEventListener('focus', async () => { const previous = account?.id; await refreshSession(); authReady = true; activateAccountDrafts(); if (previous !== account?.id) route(); });

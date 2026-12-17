@@ -24,6 +24,10 @@ test('管理員只能將私人影片綁定現有章節，重複綁定不覆蓋',
     const catalog=await (await isolatedAdmin(req('/api/catalog'),env,ctx())).json(),current=catalog.courses.find(c=>c.id==='ai-starter');
     let privateVideo=false;const enabled={...env,COURSE_VIDEO_ADMIN_ENABLED:'true',STREAM:{video:()=>({details:async()=>({requireSignedURLs:privateVideo})})}};
     const body={courseId:current.id,chapterId:'chapter-1',videoId:'0123456789abcdef0123456789abcdef',revision:current.revision};
+    const statusRequest=req('/api/course-video/status?courseId=ai-starter&chapterId=chapter-1');
+    assert.equal((await isolatedAdmin(statusRequest,env,ctx())).status,503);
+    assert.equal((await isolatedAdmin(statusRequest,enabled,ctx('other@example.test'))).status,403);
+    assert.deepEqual(await (await isolatedAdmin(statusRequest,enabled,ctx())).json(),{state:'missing',durationSeconds:null});
     const post=value=>req('/api/course-video/bind',{method:'POST',headers:{Origin:env.ADMIN_ORIGIN,'Content-Type':'application/json','X-PentaSkill-Client':'admin'},body:JSON.stringify(value)});
     const uploadBody={courseId:current.id,chapterId:'chapter-1',revision:current.revision,fileSize:1024};
     const uploadReq=value=>req('/api/course-video/upload',{method:'POST',headers:{Origin:env.ADMIN_ORIGIN,'Content-Type':'application/json','X-PentaSkill-Client':'admin'},body:JSON.stringify(value)});
@@ -55,6 +59,14 @@ test('管理員只能將私人影片綁定現有章節，重複綁定不覆蓋',
     assert.equal(sqlite.prepare('SELECT count(*) AS n FROM course_videos').get().n,0);
     sqlite.prepare("UPDATE users SET role='admin' WHERE id='owner'").run();
     assert.equal((await isolatedAdmin(post(body),enabled,ctx())).status,200);
+    assert.equal((await isolatedAdmin(post(body),enabled,ctx())).status,200);
+    const detailsEnv=details=>({...enabled,STREAM:{video:()=>({details:async()=>details})}});
+    let videoStatus=await (await isolatedAdmin(statusRequest,detailsEnv({requireSignedURLs:true,readyToStream:true,duration:61.2,status:{state:'ready'}}),ctx())).json();
+    assert.deepEqual(videoStatus,{state:'ready',durationSeconds:62});assert.doesNotMatch(JSON.stringify(videoStatus),/0123456789abcdef/);
+    videoStatus=await (await isolatedAdmin(statusRequest,detailsEnv({requireSignedURLs:true,readyToStream:false,status:{state:'inprogress'}}),ctx())).json();assert.equal(videoStatus.state,'processing');
+    videoStatus=await (await isolatedAdmin(statusRequest,detailsEnv({requireSignedURLs:true,readyToStream:false,status:{state:'error'}}),ctx())).json();assert.equal(videoStatus.state,'error');
+    videoStatus=await (await isolatedAdmin(statusRequest,detailsEnv({requireSignedURLs:false,readyToStream:true}),ctx())).json();assert.equal(videoStatus.state,'private-required');
+    assert.equal((await isolatedAdmin(req('/api/course-video/status?courseId=ai-starter&chapterId=missing'),enabled,ctx())).status,404);
     assert.equal((await isolatedAdmin(uploadReq(uploadBody),uploadEnv,ctx())).status,409);assert.equal(calls,1);
     assert.equal((await isolatedAdmin(post({...body,videoId:'ffffffffffffffffffffffffffffffff'}),enabled,ctx())).status,409);
     assert.equal(sqlite.prepare('SELECT stream_video_id FROM course_videos').get().stream_video_id,body.videoId);
@@ -69,6 +81,12 @@ test('隔離服務逐請求檢查 Access、身分、啟用狀態及資料庫角�
     assert.equal((await isolatedAdmin(req(),env,ctx('owner@example.test','wrong'))).status,403);
     assert.equal((await isolatedAdmin(req(),env,{access:{aud:'aud',getIdentity:async()=>{throw Error('expired')}}})).status,403);
     assert.equal((await isolatedAdmin(req('/'),env,ctx())).status,200);
+    assert.doesNotMatch(await (await isolatedAdmin(req('/'),env,ctx())).text(),/id="video-start"/);
+    const videoUiEnv={...env,COURSE_VIDEO_ADMIN_ENABLED:'true'};
+    assert.match(await (await isolatedAdmin(req('/'),videoUiEnv,ctx())).text(),/id="video-start"/);
+    assert.equal((await isolatedAdmin(req('/admin-video.js'),videoUiEnv,ctx())).status,200);
+    assert.notEqual((await isolatedAdmin(req('/admin-video.js'),env,ctx())).status,200);
+    assert.equal((await isolatedAdmin(req('/admin-video.js'),videoUiEnv,ctx('other@example.test'))).status,403);
     const res=await isolatedAdmin(req(),env,ctx());assert.equal(res.status,200);assert.doesNotMatch(await res.text(),/password_hash|fake/);
     assert.equal((await isolatedAdmin(req('/api/catalog'),env,ctx())).status,200);
     for(const role of ['student','instructor']){sqlite.prepare('UPDATE users SET role=?').run(role);for(const path of ['/api/members','/api/catalog','/api/role'])assert.equal((await isolatedAdmin(req(path,{method:path.endsWith('role')?'POST':'GET'}),env,ctx())).status,403)}

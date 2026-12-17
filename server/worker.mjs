@@ -2,14 +2,16 @@ import { D1AuthStore } from './d1-store.mjs';
 import { AuthError, sessionToken, sessionCookie } from './auth-core.mjs';
 import { LearningStore } from './learning-store.mjs';
 import { createCheckout, acceptNotification } from './ecpay.mjs';
-import { authorizeVideo, courseVideoDuration } from './course-video.mjs';
+import { authorizeVideo, courseVideoDuration, courseVideoOutline } from './course-video.mjs';
 import { submitConsultation } from './consultation.mjs';
+import { ownSalary } from './finance-store.mjs';
+import { getCoachingQuote } from './coaching-quotes.mjs';
 
 export const securityHeaders = {
   'X-Content-Type-Options':'nosniff',
   'Referrer-Policy':'strict-origin-when-cross-origin',
   'Cache-Control':'no-store',
-  'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; media-src https://interactive-examples.mdn.mozilla.net; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://payment-stage.ecpay.com.tw"
+  'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; media-src https://interactive-examples.mdn.mozilla.net; frame-src https://*.cloudflarestream.com; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://payment-stage.ecpay.com.tw"
 };
 
 export async function workerApi(request,store,env={}) {
@@ -36,9 +38,18 @@ export async function workerApi(request,store,env={}) {
     }
     if(request.method==='GET' && url.pathname==='/api/catalog') return json(200,await learning.catalog());
     if(request.method==='GET' && url.pathname==='/api/payments/status')return json(200,{stageAvailable:env.ECPAY_MODE==='stage'&&Boolean(env.ECPAY_MERCHANT_ID&&env.ECPAY_HASH_KEY&&env.ECPAY_HASH_IV&&env.ECPAY_SITE_ORIGIN)});
+    if(request.method==='GET' && url.pathname==='/api/coaching-quote'){
+      if(env.COACHING_QUOTES_ENABLED!=='true')throw new AuthError('專屬報價尚未開放',503);
+      const user=await store.requireRole(token,['student','instructor','admin']);
+      return json(200,await getCoachingQuote(store.db,user,url.searchParams.get('id')));
+    }
     if(request.method==='GET' && url.pathname==='/api/admin/catalog'){await store.requireRole(token,['admin']);return json(200,await learning.catalog(true));}
     if(request.method==='GET' && url.pathname==='/api/learning'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await learning.progress(user));}
     if(request.method==='GET' && url.pathname==='/api/my-courses'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,{courses:await learning.myCourses(user)});}
+    if(request.method==='GET' && url.pathname==='/api/finance/my-salary'){
+      if(env.FINANCE_ENABLED!=='true')throw new AuthError('薪資功能尚未開放',503);
+      const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await ownSalary(store.db,user,url.searchParams.get('month')));
+    }
     if(request.method==='GET' && url.pathname==='/api/payments/orders'){
       const user=await store.requireRole(token,['student','instructor','admin']);
       if(env.ECPAY_MODE!=='stage')throw new AuthError('付款功能尚未開放',503);
@@ -49,7 +60,7 @@ export async function workerApi(request,store,env={}) {
       return json(200,{orders:rows.results.map(row=>({title:row.course_title,amount:row.amount,status:row.status,active:!!row.active,createdAt:row.created_at}))});
     }
     if(request.method==='GET' && url.pathname==='/api/favorites'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,{favorites:await learning.favorites(user)});}
-    const actions=['/api/auth/register','/api/auth/login','/api/auth/logout','/api/admin/category','/api/admin/course','/api/admin/role','/api/learning/assessment','/api/learning/quest','/api/payments/ecpay/checkout','/api/favorites','/api/course-video','/api/course-video/duration','/api/consultation'];
+    const actions=['/api/auth/register','/api/auth/login','/api/auth/logout','/api/admin/category','/api/admin/course','/api/admin/role','/api/learning/assessment','/api/learning/quest','/api/payments/ecpay/checkout','/api/favorites','/api/course-video','/api/course-video/outline','/api/course-video/duration','/api/consultation'];
     if(request.method!=='POST' || !actions.includes(url.pathname)) return json(404,{error:'找不到這個服務'});
     if(request.headers.get('Origin')!==origin || request.headers.get('X-PentaSkill-Client')!=='web' || (request.headers.has('Sec-Fetch-Site')&&request.headers.get('Sec-Fetch-Site')!=='same-origin')) throw new AuthError('請從本站操作',403);
     if(!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) throw new AuthError('請使用 JSON 格式',415);
@@ -61,6 +72,7 @@ export async function workerApi(request,store,env={}) {
     if(!body||typeof body!=='object'||Array.isArray(body))throw new AuthError('資料格式不正確');
     if(url.pathname==='/api/consultation'){await store.limit('consultation-ip:'+(request.headers.get('CF-Connecting-IP')??'local'),5);return json(200,await submitConsultation(body,env));}
     if(url.pathname==='/api/course-video'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await authorizeVideo(store.db,user,body.courseId,body.chapterId,env));}
+    if(url.pathname==='/api/course-video/outline'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await courseVideoOutline(store.db,user,body.courseId,env));}
     if(url.pathname==='/api/course-video/duration'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await courseVideoDuration(store.db,user,body.courseId,env));}
     if(url.pathname==='/api/payments/ecpay/checkout'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await createCheckout(store.db,user,body.courseId,env));}
     if(url.pathname==='/api/favorites'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await learning.setFavorite(user,body.courseId,body.selected));}

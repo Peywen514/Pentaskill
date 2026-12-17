@@ -9,10 +9,18 @@ import { randomUUID } from 'node:crypto';
 import { instructorCourseView } from './instructor-course-view.mjs';
 import { html as instructorHtml, js as instructorJs } from './instructor-isolated-ui.mjs';
 import { prepareTusUpload } from './stream-tus.mjs';
+import { videoPanel } from './admin-isolated-ui.mjs';
+import { js as adminVideoJs } from './admin-video-bundle.mjs';
+import {adminFinance,addFinanceRecord,voidFinanceRecord,reconcileRecordedShare} from './finance-store.mjs';
+import {financePanel,financeJs,stageSalesPanel,stageSalesJs} from './finance-ui.mjs';
+import {stageSales} from './finance-stage-sales.mjs';
+import {createCoachingQuote,revokeCoachingQuote,listCoachingQuotes} from './coaching-quotes.mjs';
+import {quotePanel,quoteJs} from './coaching-quote-ui.mjs';
 
 const headers = {'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8','X-Content-Type-Options':'nosniff'};
 const reply = (status, value) => new Response(JSON.stringify(value), {status, headers});
-const writeRoutes = new Set(['/api/category','/api/course','/api/role','/api/member','/api/member/update','/api/course-video/bind','/api/course-video/upload']);
+function quoteSiteOrigin(value) {try{const url=new URL(value);return url.origin===value&&(url.protocol==='https:'||(url.protocol==='http:'&&url.hostname==='127.0.0.1'))?url.origin:null}catch{return null}}
+const writeRoutes = new Set(['/api/category','/api/course','/api/role','/api/member','/api/member/update','/api/course-video/bind','/api/course-video/upload','/api/finance/record','/api/finance/void','/api/finance/share/reconcile','/api/coaching-quote/create','/api/coaching-quote/revoke']);
 async function revision(row) {
   const bytes = new TextEncoder().encode(JSON.stringify([row.data,row.category_id,row.published,row.featured,row.position,row.updated_at]));
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -135,12 +143,47 @@ export async function isolatedAdmin(request, env, ctx) {
       }
       return reply(403,{error:'未授權'});
     }
-    if (request.method === 'GET' && url.pathname === '/') return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'}});
+    if (request.method === 'GET' && url.pathname === '/') return new Response(html.replace('</main>',(env.COURSE_VIDEO_ADMIN_ENABLED==='true'?videoPanel:'')+(env.FINANCE_ENABLED==='true'?financePanel:'')+(env.FINANCE_ENABLED==='true'&&env.FINANCE_TEST_SALES_ENABLED==='true'&&env.ECPAY_MODE==='stage'?stageSalesPanel:'')+(env.COACHING_QUOTES_ENABLED==='true'?quotePanel:'')+'</main>'),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' https://*.videodelivery.net https://*.cloudflarestream.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'}});
+    if(request.method==='GET'&&url.pathname==='/coaching-quote-ui.js'&&env.COACHING_QUOTES_ENABLED==='true')return new Response(quoteJs,{headers:{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+    if(request.method==='GET'&&url.pathname==='/api/coaching-quote/list'){
+      if(env.COACHING_QUOTES_ENABLED!=='true')throw new AuthError('專屬報價尚未開放',503);
+      return reply(200,{...await listCoachingQuotes(db,Number(url.searchParams.get('page')??1)),siteOrigin:quoteSiteOrigin(env.QUOTE_SITE_ORIGIN)});
+    }
     if (request.method === 'GET' && url.pathname === '/admin-ui.js') return new Response(js,{headers:{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+    if(request.method==='GET'&&url.pathname==='/finance-ui.js'&&env.FINANCE_ENABLED==='true')return new Response(financeJs,{headers:{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+    if(request.method==='GET'&&url.pathname==='/finance-stage-sales.js'&&env.FINANCE_ENABLED==='true'&&env.FINANCE_TEST_SALES_ENABLED==='true'&&env.ECPAY_MODE==='stage')return new Response(stageSalesJs,{headers:{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+    if(request.method==='GET'&&url.pathname==='/api/finance'){
+      if(env.FINANCE_ENABLED!=='true')throw new AuthError('財務功能尚未開放',503);
+      return reply(200,await adminFinance(db,url.searchParams.get('month')));
+    }
+    if(request.method==='GET'&&url.pathname==='/api/finance/people'){
+      if(env.FINANCE_ENABLED!=='true')throw new AuthError('財務功能尚未開放',503);
+      const rows=await db.prepare('SELECT id,name,role,active FROM users ORDER BY name,id LIMIT 1001').all();
+      if(rows.results.length>1000)throw new AuthError('帳號數量超過目前可載入的上限',503);
+      return reply(200,{people:rows.results.map(row=>({id:row.id,name:row.name,role:row.role,active:!!row.active}))});
+    }
+    if(request.method==='GET'&&url.pathname==='/api/finance/stage-sales')return reply(200,await stageSales(db,url.searchParams.get('month'),env));
+    if (request.method === 'GET' && url.pathname === '/admin-video.js' && env.COURSE_VIDEO_ADMIN_ENABLED==='true') return new Response(adminVideoJs,{headers:{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
     if (request.method === 'GET' && url.pathname === '/api/members') return reply(200,await store.listMembers({search:url.searchParams.get('search')??'',role:url.searchParams.get('role')??'',page:url.searchParams.get('page')??1}));
     if (request.method === 'GET' && url.pathname === '/api/instructors') {
       const rows=await db.prepare("SELECT id,name FROM users WHERE role='instructor' AND active=1 ORDER BY name,id").all();
       return reply(200,{instructors:rows.results});
+    }
+    if(request.method==='GET' && url.pathname==='/api/course-video/status'){
+      if(env.COURSE_VIDEO_ADMIN_ENABLED!=='true'||typeof env.STREAM?.video!=='function')throw new AuthError('影片管理尚未開放',503);
+      const courseId=url.searchParams.get('courseId'),chapterId=url.searchParams.get('chapterId'),validId=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(value);
+      if(!validId(courseId)||!validId(chapterId))throw new AuthError('影片資料不正確');
+      const course=await db.prepare('SELECT data FROM courses WHERE id=?').bind(courseId).first();
+      if(!course)throw new AuthError('課程不存在',404);
+      const data=JSON.parse(course.data);
+      if(!Array.isArray(data.courseUnits)||!data.courseUnits.some(unit=>Array.isArray(unit?.chapters)&&unit.chapters.some(chapter=>chapter?.id===chapterId)))throw new AuthError('章節不存在',404);
+      const row=await db.prepare('SELECT stream_video_id FROM course_videos WHERE course_id=? AND chapter_id=?').bind(courseId,chapterId).first();
+      if(!row)return reply(200,{state:'missing',durationSeconds:null});
+      if(!/^[a-f0-9]{32}$/i.test(row.stream_video_id))throw new AuthError('影片設定不正確',503);
+      const details=await env.STREAM.video(row.stream_video_id).details();
+      const state=details.requireSignedURLs!==true?'private-required':details.status?.state==='error'?'error':details.readyToStream===true?'ready':'processing';
+      const durationSeconds=state==='ready'&&Number.isFinite(details.duration)&&details.duration>=0?Math.ceil(details.duration):null;
+      return reply(200,{state,durationSeconds});
     }
     if (request.method === 'GET' && url.pathname === '/api/catalog') {
       const [categories,rows]=await db.batch([
@@ -152,6 +195,26 @@ export async function isolatedAdmin(request, env, ctx) {
     }
     if(request.method === 'POST' && writeRoutes.has(url.pathname)) {
       const body=await readWriteBody(request,env,url);
+      if(url.pathname.startsWith('/api/coaching-quote/')) {
+        if(env.COACHING_QUOTES_ENABLED!=='true')throw new AuthError('專屬報價尚未開放',503);
+        if(url.pathname==='/api/coaching-quote/create'){
+          const result=await createCoachingQuote(db,actor,body);
+          return reply(200,{...result,siteOrigin:quoteSiteOrigin(env.QUOTE_SITE_ORIGIN)});
+        }
+        return reply(200,await revokeCoachingQuote(db,actor,body.id));
+      }
+      if(url.pathname==='/api/finance/record'){
+        if(env.FINANCE_ENABLED!=='true')throw new AuthError('財務功能尚未開放',503);
+        return reply(200,await addFinanceRecord(db,actor,body));
+      }
+      if(url.pathname==='/api/finance/void'){
+        if(env.FINANCE_ENABLED!=='true')throw new AuthError('財務功能尚未開放',503);
+        return reply(200,await voidFinanceRecord(db,actor,body));
+      }
+      if(url.pathname==='/api/finance/share/reconcile'){
+        if(env.FINANCE_ENABLED!=='true')throw new AuthError('財務功能尚未開放',503);
+        return reply(200,await reconcileRecordedShare(db,actor,body));
+      }
       if(url.pathname==='/api/course-video/upload'){
         if(env.COURSE_VIDEO_ADMIN_ENABLED!=='true')throw new AuthError('影片上傳尚未開放',503);
         const {courseId,chapterId,revision:expected,fileSize}=body,protocol=body.protocol??'basic',validId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(value);
@@ -194,7 +257,12 @@ export async function isolatedAdmin(request, env, ctx) {
           db.prepare("INSERT INTO course_videos(course_id,chapter_id,stream_video_id) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM courses WHERE id=? AND data=? AND category_id=? AND published=? AND featured=? AND position=? AND updated_at=?) AND EXISTS (SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) ON CONFLICT(course_id,chapter_id) DO NOTHING RETURNING course_id").bind(courseId,chapterId,videoId,courseId,current.data,current.category_id,current.published,current.featured,current.position,current.updated_at,actor.id,actor.email),
           db.prepare('INSERT INTO admin_audit(id,actor_id,action,target,detail,created_at) SELECT ?,?,?,?,?,? WHERE changes()=1').bind(randomUUID(),actor.id,'course.video-bind',courseId,JSON.stringify({chapterId}),Date.now())
         ]);
-        if(!result.results.length)await conflictOrDenied(db,actor,'課程已變更或章節已有影片');
+        if(!result.results.length){
+          // A successful bind may have lost its response. Accept an exact retry only
+          // while both the course revision and the administrator remain unchanged.
+          const same=await db.prepare("SELECT 1 AS found FROM course_videos WHERE course_id=? AND chapter_id=? AND stream_video_id=? AND EXISTS (SELECT 1 FROM courses WHERE id=? AND data=? AND category_id=? AND published=? AND featured=? AND position=? AND updated_at=?) AND EXISTS (SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1)").bind(courseId,chapterId,videoId,courseId,current.data,current.category_id,current.published,current.featured,current.position,current.updated_at,actor.id,actor.email).first();
+          if(!same)await conflictOrDenied(db,actor,'課程已變更或章節已有影片');
+        }
         return reply(200,{ok:true});
       }
       if(url.pathname === '/api/member/update') {

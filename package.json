@@ -10,6 +10,7 @@
     "test": "node --test tests/*.test.mjs",
     "check": "node scripts/check.mjs",
     "build": "node scripts/build.mjs",
+    "build:admin-video": "node scripts/build-admin-video.mjs",
     "account:create": "node scripts/create-account.mjs",
     "account:role": "node scripts/set-role.mjs",
     "cloud:dev": "wrangler dev",
@@ -22,6 +23,7 @@
     "node": ">=24"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
     "wrangler": "^4.173.1"
   },
   "dependencies": {

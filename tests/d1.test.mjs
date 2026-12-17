@@ -111,6 +111,14 @@ test('課程影片只對有權限會員核發短效憑證，且拒絕公開影�
     let signed=0,privateVideo=true;
     const env={COURSE_VIDEO_ENABLED:'true',STREAM:{video:()=>({details:async()=>({requireSignedURLs:privateVideo,readyToStream:true}),generateToken:async options=>{signed++;assert.equal(options.downloadable,false);return 'synthetic-token'}})}};
     const request=(session,chapter='chapter-1')=>new Request('https://example.test/api/course-video',{method:'POST',headers:{Cookie:session?'__Host-pentaskill_session='+session:'',Origin:'https://example.test','Content-Type':'application/json','X-PentaSkill-Client':'web'},body:JSON.stringify({courseId:'ai-starter',chapterId:chapter})});
+    const outlineRequest=session=>new Request('https://example.test/api/course-video/outline',{method:'POST',headers:{Cookie:session?'__Host-pentaskill_session='+session:'',Origin:'https://example.test','Content-Type':'application/json','X-PentaSkill-Client':'web'},body:JSON.stringify({courseId:'ai-starter'})});
+    const outlineEnv={...env,STREAM_PLAYER_HOST:'customer-test123.cloudflarestream.com'};
+    assert.equal((await workerApi(outlineRequest(''),store,outlineEnv)).status,401);
+    assert.equal((await workerApi(outlineRequest(otherToken),store,outlineEnv)).status,403);
+    assert.equal((await workerApi(outlineRequest(token),store,env)).status,503);
+    const outline=await (await workerApi(outlineRequest(token),store,outlineEnv)).json();
+    assert.deepEqual(outline.units,[{id:'unit-1',title:'單元',chapters:[{id:'chapter-1',title:'章節'}]}]);
+    assert.doesNotMatch(JSON.stringify(outline),/0123456789abcdef/);
     assert.equal((await workerApi(request(''),store,env)).status,401);
     assert.equal((await workerApi(request(otherToken),store,env)).status,403);
     assert.equal((await workerApi(request(token),store,{})).status,503);
@@ -119,6 +127,7 @@ test('課程影片只對有權限會員核發短效憑證，且拒絕公開影�
     privateVideo=true;const response=await workerApi(request(token),store,env);assert.equal(response.status,200);assert.equal((await response.json()).token,'synthetic-token');assert.equal(signed,1);
     sqlite.prepare('UPDATE course_entitlements SET revoked_at=? WHERE user_id=?').run(Date.now(),buyer.id);
     assert.equal((await workerApi(request(token),store,env)).status,403);assert.equal(signed,1);
+    assert.equal((await workerApi(outlineRequest(token),store,outlineEnv)).status,403);
   }finally{sqlite.close()}
 });
 
