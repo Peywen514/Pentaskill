@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pentaskill-cloud-preview-20261217",
+  "main": "server/worker.mjs",
+  "account_id": "5f00941cee2974d2bad768fc2bd8294c",
+  "compatibility_date": "2026-10-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
+  "vars": { "LEGACY_ADMIN_DISABLED": "true", "MIGRATION_PENDING": "false", "CLOUD_PREVIEW": "true", "COACHING_QUOTES_ENABLED": "true", "FINANCE_ENABLED": "true" },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "pentaskill-cloud-preview-20261217",
+    "database_id": "56efc3d0-eabc-4565-ad1d-338af3b347cd",
+    "migrations_dir": "migrations"
+  }]
+}

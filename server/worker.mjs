@@ -101,6 +101,10 @@ export default {
     if(!(path==='/'||path==='/index.html'||path.startsWith('/src/')||path.startsWith('/assets/'))||path.includes('\\')||path.split('/').some(p=>p.startsWith('.')))return new Response('Not found',{status:404,headers:securityHeaders});
     const result=await env.ASSETS.fetch(request),headers=new Headers(result.headers);
     for(const [key,value]of Object.entries(securityHeaders))headers.set(key,value);
+    if(env.CLOUD_PREVIEW==='true' && request.method==='GET' && (path==='/'||path==='/index.html') && result.ok){
+      const html=await result.text();headers.delete('Content-Length');
+      return new Response(html.replace('<body>','<body><div style="background:#fff2c5;color:#392d17;padding:10px;text-align:center;font:15px system-ui">雲端隔離測試：請使用虛構資料，不會正式付款或發薪。</div>'),{status:result.status,headers});
+    }
     return new Response(result.body,{status:result.status,headers});
   }
 };
