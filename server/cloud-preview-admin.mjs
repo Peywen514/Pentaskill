@@ -5,7 +5,7 @@ import {AuthError} from './auth-core.mjs';
 import {createCoachingQuote,revokeCoachingQuote,listCoachingQuotes} from './coaching-quotes.mjs';
 import {adminFinance,addFinanceRecord,voidFinanceRecord,reconcileRecordedShare} from './finance-store.mjs';
 import {quotePanel,quoteJs} from './coaching-quote-ui.mjs';
-import {financePanel,financeJs} from './finance-ui.mjs';
+import {financePanelClear as financePanel,financeJsClear as financeJs} from './finance-ui.mjs';
 
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"};
 const json=(status,body)=>new Response(JSON.stringify(body),{status,headers:{...headers,'Content-Type':'application/json; charset=utf-8'}});
