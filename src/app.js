@@ -366,8 +366,9 @@ async function mountCoachingCredits() {
     const data=await request('/api/coaching-credits');if(!parent.isConnected)return;
     const panel=document.createElement('section');panel.className='panel';
     const heading=document.createElement('h2');heading.textContent='我的個教堂數';
-    const summary=document.createElement('p');summary.textContent=`可用 ${data.available} 堂 · 已使用 ${data.used} 堂 · 剩餘 ${data.remaining} 堂 · 一個月內到期 ${data.expiringSoon} 堂`;
-    panel.append(heading,summary);
+    const summary=document.createElement('p');summary.textContent=`可預約 ${data.available} 堂 · 已使用 ${data.used} 堂 · 剩餘 ${data.remaining} 堂`;
+    const note=document.createElement('p');note.className='muted';note.textContent='剩餘堂數包含已預約、尚未上課的堂數。';
+    panel.append(heading,summary,note);
     parent.prepend(panel);
   }catch{/* 功能未開放時不顯示。 */}
 }

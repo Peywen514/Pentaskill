@@ -18,14 +18,12 @@ export async function getOwnCoachingCredits(db,user,now=Date.now()){
       (SELECT 1 FROM coaching_credit_ledger c WHERE c.reference_id=a.booking_id AND c.kind='consume') AND NOT EXISTS
       (SELECT 1 FROM coaching_credit_ledger r WHERE r.reference_id=a.booking_id AND r.kind='refund')) AS used
     FROM coaching_credit_ledger g LEFT JOIN coaching_credit_lots l ON l.grant_id=g.id WHERE g.kind='grant' AND g.user_id=?`).bind(user.id).all();
-  let available=0,reserved=0,used=0,expired=0,expiringSoon=0;
-  const reminderUntil=addTaipeiMonths(now,1);
+  let available=0,reserved=0,used=0,expired=0;
   for(const lot of lots.results){
     if(lot.expires_at===null||lot.allocated>lot.quantity||lot.used>lot.allocated)throw new Error('Incomplete coaching credit lot data');
     const remaining=lot.quantity-lot.allocated;
     if(lot.expires_at>now)available+=remaining;else expired+=remaining;
     reserved+=lot.allocated-lot.used;used+=lot.used;
-    if(lot.expires_at>now&&lot.expires_at<=reminderUntil)expiringSoon+=lot.quantity-lot.used;
   }
-  return {available,reserved,used,remaining:available+reserved,expiringSoon,expired,records:rows.results.map(r=>({kind:r.kind,quantity:r.quantity,reason:r.reason,createdAt:r.created_at}))};
+  return {available,reserved,used,remaining:available+reserved,expired,records:rows.results.map(r=>({kind:r.kind,quantity:r.quantity,reason:r.reason,createdAt:r.created_at}))};
 }

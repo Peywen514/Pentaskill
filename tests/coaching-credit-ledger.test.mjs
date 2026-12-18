@@ -47,7 +47,7 @@ test('個教額度僅依登入者查詢並計算可用、保留及已使用',asy
   }finally{db.close()}
 });
 
-test('到期提醒涵蓋未使用及已保留堂數，不含已使用及已到期批次',async()=>{
+test('有效剩餘堂數包含保留，不包含已使用或過期的未預約堂數',async()=>{
   const db=new DatabaseSync(':memory:');
   try{
     db.exec("PRAGMA foreign_keys=ON; CREATE TABLE users(id TEXT PRIMARY KEY); INSERT INTO users VALUES('a'),('teacher')");
@@ -63,6 +63,6 @@ test('到期提醒涵蓋未使用及已保留堂數，不含已使用及已到�
     insert.run('r1','a','reserve',1,'b1','預約',now);insert.run('r2','a','reserve',1,'b2','預約',now);insert.run('c1','a','consume',1,'b1','完成',now);
     const adapter={prepare(sql){return {bind(...args){return {async all(){return {results:db.prepare(sql).all(...args)}}}}}}};
     const r=await getOwnCoachingCredits(adapter,{id:'a'},now);
-    assert.deepEqual([r.available,r.reserved,r.used,r.remaining,r.expiringSoon,r.expired],[5,1,1,6,2,2]);
+    assert.deepEqual([r.available,r.reserved,r.used,r.remaining,r.expired],[5,1,1,6,2]);
   }finally{db.close()}
 });
