@@ -7,6 +7,7 @@ import { purchaseTermsVersion } from './purchase-terms.js';
 import { mountPurchaseActions } from './purchase-actions.js';
 import { mountCoursePlayer } from './course-player.js';
 import { mountMySalary } from './my-salary.js';
+import {openCloudCart,setCloudCartItem} from './cloud-cart-sync.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -19,6 +20,7 @@ let state = emptyState();
 let storageAvailable = true;
 let publishedCatalog = null, catalogCategories = [];
 let favoriteIds = new Set();
+let cloudCartUser=null,cloudCartBackup=[],cloudCartBackupKey='',cartSyncBusy=false,cloudCartOffline=false;
 const categoryRenames = {
   'category-1': ['AI 入門', '輕鬆起步'],
   'category-2': ['理論基礎', '觀念打底'],
@@ -60,6 +62,20 @@ function save() {
   updateCartCount();
 }
 function updateCartCount() { const count=$('#cart-count'),link=$('.cart-link');if(count)count.textContent=String(state.orders.length);if(link)link.setAttribute('aria-label',`購物車，${state.orders.length} 個方案`); }
+async function loadCloudCart(){
+  if(!account||cartSyncBusy)return;
+  const userId=account.id,key=storageKey;cartSyncBusy=true;
+  try{
+    const data=await openCloudCart({request,storage:localStorage,storageKey:key,localDrafts:state.orders});
+    if(account?.id!==userId||storageKey!==key)return;
+    cloudCartUser=userId;cloudCartOffline=false;cloudCartBackup=data.backup;cloudCartBackupKey=data.backupKey;state.orders=data.items;save();
+  }catch(error){if(account?.id===userId&&cloudCartUser===userId){cloudCartOffline=true;toast('無法同步購物車，請稍後再試。')}}finally{cartSyncBusy=false}
+}
+async function changeCloudCart(courseId,kind,selected){
+  const userId=account?.id;if(!userId||cloudCartUser!==userId||cartSyncBusy||cloudCartOffline)throw new Error('購物車同步暫時不可用，請稍後再試');
+  cartSyncBusy=true;
+  try{const items=await setCloudCartItem(request,courseId,kind,selected);if(account?.id===userId&&cloudCartUser===userId){state.orders=items;save()}}finally{cartSyncBusy=false}
+}
 function toast(text) { const el = $('#toast'); el.textContent = text; el.classList.add('visible'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('visible'), 4500); }
 function openDialog(html) { content.innerHTML = html; if (!modal.open) modal.showModal(); }
 function closeDialog() { modal.close(); }
@@ -301,11 +317,13 @@ function cart() {
     const course=courseById(order.courseId);
     const title=course?.title ?? '課程資料暫時無法取得';
     const plan=order.kind==='coaching'?'錄播課程＋1 對 1 個教':'錄播自學';
-    const price=order.kind==='coaching'?'????':money(order.amount);
+    const price=order.kind==='coaching'?'需報價':money(order.amount);
     const link=course?.published?`<a class="text-link" href="#course/${encodeURIComponent(order.courseId)}">查看課程與結帳 →</a>`:'<span class="muted">課程目前無法購買</span>';
     return `<article class="cart-item"><div><h2>${escape(title)}</h2><p>${plan}</p><strong>${price}</strong></div><div class="cart-item-actions">${link}<button type="button" class="text-link cart-remove" data-action="remove-cart" data-id="${escape(order.id)}" aria-label="移除 ${escape(title)}">移除</button></div></article>`;
   }).join('');
-  main.innerHTML=`<div class="wrap cart-page"><div class="page-heading"><span class="eyebrow">YOUR SELECTION</span><h1>購物車</h1><p>把想學的課程先放在這裡，準備好了再繼續。</p></div><section class="panel cart-panel">${items || '<div class="empty">購物車目前是空的。<br><a class="text-link" href="#courses">探索適合的課程 →</a></div>'}</section><p class="note">購物車內容目前保存在這台瀏覽器，尚未付款或開通課程。錄播課程請進入課程頁進行測試結帳；陪跑方案價格與付款方式尚待確認。</p><a class="button button-outline" href="#courses">繼續探索課程</a></div>`;
+  const cloud=!!account&&cloudCartUser===account.id;
+  const backup=cloud&&cloudCartBackup.length?`<p class="note">這台裝置另有 ${cloudCartBackup.length} 筆原本的方案草稿，保留在本機。</p><button type="button" class="button button-outline" data-action="import-cart">匯入本機草稿</button>`:'';
+  main.innerHTML=`<div class="wrap cart-page"><div class="page-heading"><span class="eyebrow">YOUR SELECTION</span><h1>購物車</h1><p>把想學的課程先放在這裡，準備好了再繼續。</p></div><section class="panel cart-panel">${items || '<div class="empty">購物車目前是空的。<br><a class="text-link" href="#courses">探索適合的課程 →</a></div>'}</section>${backup}<p class="note">${cloud?'購物車儲存在帳號，可跨裝置查看。':'購物車內容目前保存在這台瀏覽器。'}尚未付款或開通課程。錄播課程請進入課程頁進行測試結帳；陪跑方案價格與付款方式尚待確認。</p><a class="button button-outline" href="#courses">繼續探索課程</a></div>`;
 }
 async function coachingQuote(id) {
   main.innerHTML='<div class="wrap personal-quote-page"><div class="personal-quote-heading"><span class="section-kicker">A PLAN MADE FOR YOU</span><h1>你的專屬陪跑方案</h1><p>依照你的學習目標，為你安排適合的練習與陪伴。</p></div><section class="personal-quote-card" id="coaching-quote"><p role="status">正在載入報價…</p></section></div>';
@@ -430,7 +448,7 @@ let returnAfterLogin = null;
 let routeVersion = 0;
 function activateAccountDrafts() {
   const key = account ? `${STORE}:${account.id}` : STORE;
-  if (key !== storageKey) { readDrafts(key); mapStage = state.assessment?.stage ?? 0; }
+  if (key !== storageKey) { cloudCartUser=null;cloudCartOffline=false;cloudCartBackup=[];cloudCartBackupKey='';readDrafts(key); mapStage = state.assessment?.stage ?? 0; }
   if (!account) favoriteIds.clear();
   updateAccountNav();
   updateCartCount();
@@ -440,6 +458,7 @@ function loginPage(destination = returnAfterLogin, mode = 'login') {
   mountAuth(main, { mode, onSuccess: async user => {
     activateAccountDrafts();
     try { await loadLearning(); } catch { toast('學習紀錄暫時無法載入，請稍後重試。'); }
+    await loadCloudCart();
     const destinationAllowed = (!['admin','members'].includes(returnAfterLogin) || user.role === 'admin') && (returnAfterLogin !== 'instructor' || ['instructor','admin'].includes(user.role));
     const target = destinationAllowed && (['member','admin','instructor','members'].includes(returnAfterLogin) || /^quote\/[0-9a-f-]{36}$/i.test(returnAfterLogin??'')) ? returnAfterLogin : homeFor(user);
     if (location.hash === `#${target}`) await route(); else location.hash = target;
@@ -516,8 +535,17 @@ document.addEventListener('click', async e => {
     if (correct) { $$('[data-action="quest-answer"]', content).forEach(b => b.disabled = true); const go = document.createElement('button'); go.className = 'button'; go.style.marginTop = '18px'; go.textContent = '回到學習地圖 ↗'; go.dataset.action = 'quiz-go-map'; feedback.after(go); }
   }
   if (a === 'order') previewOrder(id);
-  if (a === 'add-cart') { const c=courseById(id);if(!c?.published)return;const kind=$('input[name="plan"]:checked',main)?.value??'recorded',existing=state.orders.some(o=>o.courseId===id&&o.kind===kind&&o.amount===pricePlan(c,kind).amount);if(!existing)state.orders.push(createPreviewOrder(c,kind,crypto.randomUUID()));save();toast(existing?'此方案已在購物車中。':'已加入購物車。'); }
-  if (a === 'remove-cart') { state.orders=state.orders.filter(order=>order.id!==id);save();cart();toast('已從購物車移除。'); }
+  if (a === 'add-cart') { const c=courseById(id);if(!c?.published)return;if(cartSyncBusy){toast('購物車正在同步，請稍候。');return}const kind=$('input[name="plan"]:checked',main)?.value??'recorded',existing=state.orders.some(o=>o.courseId===id&&o.kind===kind);try{if(cloudCartUser===account?.id&&account)await changeCloudCart(id,kind,true);else if(!existing){state.orders.push(createPreviewOrder(c,kind,crypto.randomUUID()));save()}toast(existing?'此方案已在購物車中。':'已加入購物車。')}catch(error){toast(error.message)} }
+  if (a === 'remove-cart') { if(cartSyncBusy){toast('購物車正在同步，請稍候。');return}const item=state.orders.find(order=>order.id===id);if(!item)return;try{if(cloudCartUser===account?.id&&account)await changeCloudCart(item.courseId,item.kind,false);else{state.orders=state.orders.filter(order=>order.id!==id);save()}cart();toast('已從購物車移除。')}catch(error){toast(error.message)} }
+  if (a === 'import-cart') {
+    if(cartSyncBusy||cloudCartOffline||!account||cloudCartUser!==account.id)return;
+    const userId=account.id,backupKey=cloudCartBackupKey;button.disabled=true;
+    try{
+      for(const item of cloudCartBackup){if(account?.id!==userId)throw new Error('帳號已變更，本機草稿仍保留');await changeCloudCart(item.courseId,item.kind,true)}
+      if(account?.id!==userId)throw new Error('帳號已變更，本機草稿仍保留');
+      localStorage.setItem(backupKey,'[]');cloudCartBackup=[];cart();toast('本機草稿已匯入購物車。');
+    }catch(error){toast(`未完成匯入，本機草稿仍保留：${error.message}`);if(button.isConnected)button.disabled=false}
+  }
   if (a === 'consultation') consultation(id);
   if (a === 'stage-checkout') {
     if (!account) { toast('請先登入，再進行綠界測試付款。'); location.hash='login'; return; }
@@ -528,19 +556,19 @@ document.addEventListener('click', async e => {
     try { const result=await request('/api/payments/ecpay/checkout',{method:'POST',data:{courseId:id,termsVersion:purchaseTermsVersion}});if(result.action!=='https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5')throw new Error('付款測試網址不正確');const form=document.createElement('form');form.method='POST';form.action=result.action;for(const [name,value] of Object.entries(result.fields)){const input=document.createElement('input');input.type='hidden';input.name=name;input.value=String(value);form.append(input)}document.body.append(form);form.submit(); }
     catch(error){toast(error.message);button.disabled=false;}
   }
-  if (a === 'save-order') { const c = courseById(id); if (!c?.published) return; const existing = state.orders.find(o => o.courseId === id && o.kind === button.dataset.plan && o.amount === pricePlan(c, button.dataset.plan).amount); if (!existing) state.orders.push(createPreviewOrder(c, button.dataset.plan, crypto.randomUUID())); save(); closeDialog(); toast(existing ? '這個方案已經保存在草稿中。' : '方案草稿已保存，可在「我的學習」查看。'); }
+  if (a === 'save-order') { const c=courseById(id);if(!c?.published)return;if(cartSyncBusy){toast('購物車正在同步，請稍候。');return}const kind=button.dataset.plan,existing=state.orders.some(o=>o.courseId===id&&o.kind===kind);try{if(cloudCartUser===account?.id&&account)await changeCloudCart(id,kind,true);else if(!existing){state.orders.push(createPreviewOrder(c,kind,crypto.randomUUID()));save()}closeDialog();toast(existing?'此方案已在購物車中。':'方案草稿已保存。')}catch(error){toast(error.message)} }
   if (a === 'quote') quote(id);
   if (a === 'video') location.hash = 'video';
   if (a === 'remove-booking') { state.bookings = state.bookings.filter(b => b.id !== id); save(); $('#booking-list').innerHTML = bookingList(); toast('體驗預約草稿已移除。'); }
   if (a === 'edit-course') editCourse(id);
   if (a === 'restore-courses') { state.courses = structuredClone(initialCourses); save(); admin(); toast('已還原示範課程。'); }
-  if (a === 'reset') openDialog('<h2 id="modal-title" class="modal-heading">清除這台裝置的體驗紀錄？</h2><p class="modal-subtitle">會清除測驗結果、XP、播放進度、方案與預約草稿，並還原課程示範資料。</p><div class="modal-actions"><button class="button" data-action="confirm-reset">確認清除</button><button class="button button-outline" data-action="close-modal">保留紀錄</button></div>');
-  if (a === 'confirm-reset') { state = { completed: [], assessment: null, orders: [], bookings: [], progress: 0, courses: structuredClone(initialCourses) }; save(); mapStage = 0; closeDialog(); member(); toast('這台裝置的體驗紀錄已清除。'); }
+  if (a === 'reset') openDialog(`<h2 id="modal-title" class="modal-heading">清除這台裝置的體驗紀錄？</h2><p class="modal-subtitle">會清除測驗結果、XP、播放進度與預約草稿，並還原課程示範資料。${cloudCartUser===account?.id&&account?'帳號購物車與保留的本機方案備份不會清除。':'本機方案草稿也會清除。'}</p><div class="modal-actions"><button class="button" data-action="confirm-reset">確認清除</button><button class="button button-outline" data-action="close-modal">保留紀錄</button></div>`);
+  if (a === 'confirm-reset') { state = { completed: [], assessment: null, orders: cloudCartUser===account?.id&&account?state.orders:[], bookings: [], progress: 0, courses: structuredClone(initialCourses) }; save(); mapStage = 0; closeDialog(); member(); toast('這台裝置的體驗紀錄已清除。'); }
 });
 updateCartCount();
 route();
-Promise.allSettled([loadCatalog(), refreshSession()]).then(async results => { authReady = true; activateAccountDrafts(); if (account) { try { await loadLearning(); } catch { toast('學習紀錄暫時無法載入，請稍後重試。'); } } if (results[0].status === 'rejected') toast('課程資料暫時無法載入，正在顯示示範資料。'); route(); });
-window.addEventListener('focus', async () => { const previous = account?.id; await refreshSession(); authReady = true; activateAccountDrafts(); if (previous !== account?.id) route(); });
+Promise.allSettled([loadCatalog(), refreshSession()]).then(async results => { authReady = true; activateAccountDrafts(); if (account) { try { await loadLearning(); } catch { toast('學習紀錄暫時無法載入，請稍後重試。'); } await loadCloudCart(); } if (results[0].status === 'rejected') toast('課程資料暫時無法載入，正在顯示示範資料。'); route(); });
+window.addEventListener('focus', async () => { const previous = account?.id; await refreshSession(); authReady = true; activateAccountDrafts(); if(account)await loadCloudCart();if(previous !== account?.id)route();else if(location.hash==='#cart')cart(); });
 
 window.addEventListener('resize', () => { if (document.querySelector('#featured-grid')) renderFeatured(); });
 
