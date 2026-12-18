@@ -9,6 +9,7 @@ import {financePanelClear as financePanel,financeJsClear as financeJs} from './f
 import {listAdminCoachingBookings,listAdminCoachingSlots,listCoachingNotifications,markCoachingNotificationRead,setCoachingSlot,completeCoaching,refundCoaching} from './coaching-bookings.mjs';
 import {coachingAdminPanel,coachingAdminJs} from './coaching-admin-ui.mjs';
 import {renderCoachingCalendar} from '../src/coaching-calendar.js';
+import {listCoachingEmailStatus} from './coaching-email.mjs';
 
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"};
 const json=(status,body)=>new Response(JSON.stringify(body),{status,headers:{...headers,'Content-Type':'application/json; charset=utf-8'}});
@@ -55,6 +56,7 @@ export async function previewAdmin(request,env,ctx){
       if(url.pathname==='/api/coaching/bookings'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);return json(200,await listAdminCoachingBookings(db));}
       if(url.pathname==='/api/coaching/slots'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);return json(200,await listAdminCoachingSlots(db));}
       if(url.pathname==='/api/coaching/notifications'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);return json(200,await listCoachingNotifications(db,actor));}
+      if(url.pathname==='/api/coaching/email-status'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);return json(200,await listCoachingEmailStatus(db,env.COACHING_EMAIL_ENABLED==='true'&&typeof env.EMAIL?.send==='function'));}
       if(url.pathname==='/api/finance/people'){const rows=await db.prepare('SELECT id,name,role,active FROM users ORDER BY name,id LIMIT 1001').all();if(rows.results.length>1000)throw new AuthError('帳號數量過多',503);return json(200,{people:rows.results.map(r=>({id:r.id,name:r.name,role:r.role,active:!!r.active}))});}
     }
     const paths=['/api/coaching-quote/create','/api/coaching-quote/revoke','/api/finance/record','/api/finance/void','/api/finance/share/reconcile','/api/coaching/slot','/api/coaching/complete','/api/coaching/refund','/api/coaching/notification-read'];

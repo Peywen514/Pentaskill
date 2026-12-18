@@ -10,6 +10,7 @@ import { getOwnCoachingCredits } from './coaching-credits.mjs';
 import { createQuoteTestCheckout,acceptQuoteTestNotification } from './quote-test-payment.mjs';
 import {getCloudCart,updateCloudCart} from './cloud-cart.mjs';
 import {listCoachingSlots,listOwnCoachingBookings,listInstructorCoachingBookings,listCoachingNotifications,markCoachingNotificationRead,reserveCoaching,cancelCoaching} from './coaching-bookings.mjs';
+import {processCoachingEmails} from './coaching-email.mjs';
 
 export const securityHeaders = {
   'X-Content-Type-Options':'nosniff',
@@ -114,6 +115,11 @@ export async function workerApi(request,store,env={}) {
 }
 
 export default {
+  async scheduled(controller,env,ctx){
+    if(env.CLOUD_PREVIEW!=='true'||env.COACHING_EMAIL_ENABLED!=='true'||!env.DB)return;
+    const db=env.DB.withSession?env.DB.withSession('first-primary'):env.DB;
+    ctx.waitUntil(processCoachingEmails(db,env));
+  },
   async fetch(request,env) {
     const url=new URL(request.url);
     if(url.pathname.startsWith('/api/')){

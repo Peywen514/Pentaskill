@@ -11,7 +11,7 @@ import {coachingAdminJs} from '../server/coaching-admin-ui.mjs';
 test('隔離個教排班及預約 API 限定管理員與各學員本人',async()=>{
   const sql=new DatabaseSync(':memory:');
   try{
-    sql.exec('PRAGMA foreign_keys=ON');for(const f of ['0001_members.sql','0002_learning.sql','0009_coaching_credit_ledger.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql','0015_coaching_slots.sql','0016_coaching_notifications.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+    sql.exec('PRAGMA foreign_keys=ON');for(const f of ['0001_members.sql','0002_learning.sql','0009_coaching_credit_ledger.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql','0015_coaching_slots.sql','0016_coaching_notifications.sql','0017_coaching_email_outbox.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
     for(const [id,role] of [['admin','admin'],['teacher','instructor'],['teacher2','instructor'],['a','student'],['b','student']])sql.prepare('INSERT INTO users(id,email,name,password_hash,role,active,created_at) VALUES(?,?,?,?,?,1,0)').run(id,id+'@example.test',id,'fake',role);
     const db={prepare(query){return {values:[],bind(...v){this.values=v;return this},async first(){return sql.prepare(query).get(...this.values)??null},async all(){return {results:sql.prepare(query).all(...this.values)}}}},async batch(stmts){sql.exec('BEGIN');try{const results=[];for(const s of stmts)results.push(await s.all());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
     const actor={aud:'aud',getIdentity:async()=>({email:'admin@example.test'})},other={aud:'aud',getIdentity:async()=>({email:'b@example.test'})};
@@ -35,6 +35,9 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     sql.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES('grant','a','grant',1,'order','合成',?)").run(Date.now());
     sql.prepare("INSERT INTO coaching_credit_lots VALUES('grant',?)").run(startsAt+86400000);
     const response=await workerApi(siteReq('/api/coaching/reserve','a',{instructorId:'teacher',startsAt,topic:'合成上課內容'}),store,siteEnv);assert.equal(response.status,200);const booking=await response.json();
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM coaching_email_outbox').get().n,2);
+    assert.equal((await previewAdmin(adminReq('/api/coaching/email-status'),adminEnv,{access:other})).status,403);
+    const mailStatus=await (await previewAdmin(adminReq('/api/coaching/email-status'),adminEnv,{access:actor})).json();assert.equal(mailStatus.enabled,false);assert.equal(mailStatus.items.length,2);assert.ok(mailStatus.items.every(item=>item.status==='pending'));assert.doesNotMatch(JSON.stringify(mailStatus),/@example/);
     assert.equal((await (await workerApi(siteReq('/api/coaching/slots','a'),store,siteEnv)).json()).slots.length,0);
     assert.equal((await (await workerApi(siteReq('/api/coaching/bookings','a'),store,siteEnv)).json()).bookings.length,1);
     assert.equal((await (await workerApi(siteReq('/api/coaching/bookings','b'),store,siteEnv)).json()).bookings.length,0);
@@ -52,6 +55,7 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     assert.equal((await workerApi(siteReq('/api/coaching/cancel','b',{id:booking.id}),store,siteEnv)).status,409);
     assert.equal((await previewAdmin(adminReq('/api/coaching/bookings'),adminEnv,{access:actor})).status,200);
     assert.equal((await workerApi(siteReq('/api/coaching/cancel','a',{id:booking.id}),store,siteEnv)).status,200);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM coaching_email_outbox').get().n,4);
     assert.equal((await (await workerApi(siteReq('/api/instructor/coaching/notifications','teacher'),store,siteEnv)).json()).notifications.filter(n=>n.event==='cancelled').length,1);
     assert.equal((await (await workerApi(siteReq('/api/coaching/slots','a'),store,siteEnv)).json()).slots.length,1);
     sql.prepare("UPDATE users SET active=0 WHERE id='teacher'").run();
