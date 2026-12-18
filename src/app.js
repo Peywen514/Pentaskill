@@ -3,6 +3,7 @@ import { assess, awardQuest, experience, pricePlan, createPreviewOrder, validate
 import { account, authAvailable, refreshSession, signOut, request, homeFor, roleLabel, updateAccountNav, mountAuth } from './auth.js';
 import { mountCloudAdmin } from './cloud-admin.js';
 import { confirmPurchase } from './purchase-dialog.js';
+import { purchaseTermsVersion } from './purchase-terms.js';
 import { mountPurchaseActions } from './purchase-actions.js';
 import { mountCoursePlayer } from './course-player.js';
 import { mountMySalary } from './my-salary.js';
@@ -328,6 +329,20 @@ async function mountMyCourses() {
   const panel = document.createElement('section'); panel.className='panel';panel.dataset.myCourses=''; panel.innerHTML='<h2>我的課程</h2><p role="status">正在載入課程授權…</p>'; parent.prepend(panel);
   try { const data=await request('/api/my-courses'); if(!panel.isConnected)return; const status=panel.querySelector('p'); if(!data.courses.length){status.textContent='目前沒有已開通的課程。';return;} status.remove(); for(const c of data.courses){const row=document.createElement('div');row.className='order-item';const title=document.createElement('strong');title.textContent=c.title;const meta=document.createElement('span');meta.textContent=`已開通 · 進度 ${c.progress}%`;const link=document.createElement('a');link.className='text-link';link.href=`#learn/${encodeURIComponent(c.id)}`;link.textContent='開始上課 →';row.append(title,meta,link);panel.append(row);} } catch(error){if(panel.isConnected)panel.querySelector('p').textContent=`無法載入課程：${error.message}`;}
 }
+async function mountCoachingCredits() {
+  const parent=$('.member-layout > div');if(!parent)return;
+  try{
+    const data=await request('/api/coaching-credits');if(!parent.isConnected)return;
+    const panel=document.createElement('section');panel.className='panel';
+    const heading=document.createElement('h2');heading.textContent='我的個教堂數';
+    const summary=document.createElement('p');summary.textContent=`可用 ${data.available} 堂 · 已保留 ${data.reserved} 堂 · 已使用 ${data.used} 堂`;
+    const title=document.createElement('h3');title.textContent='堂數異動紀錄';panel.append(heading,summary,title);
+    const labels={grant:'增加',reserve:'預約保留',consume:'扣除',release:'釋放保留',refund:'退還'};
+    if(!data.records.length){const empty=document.createElement('p');empty.textContent='目前沒有堂數異動紀錄。';panel.append(empty)}
+    for(const record of data.records){const row=document.createElement('p');row.textContent=`${new Date(record.createdAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})} · ${labels[record.kind]??'異動'} ${record.quantity} 堂 · ${record.reason}`;panel.append(row)}
+    parent.prepend(panel);
+  }catch{/* 功能未開放時不顯示。 */}
+}
 async function mountPaymentOrders() {
   const parent=$('.member-layout > div');if(!parent)return;
   try {
@@ -449,7 +464,7 @@ async function route() {
   $$('[data-nav]').forEach(a => { const active = a.dataset.nav === page || (page === 'course' && a.dataset.nav === 'courses'); a.classList.toggle('active', active); if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const handlers = { home, courses: catalog, map, member, cart, coaching, admin, members, instructor, video, quote: () => coachingQuote(id), learn: () => mountCoursePlayer(main,id,request), login: () => account ? member() : loginPage(), register: () => account ? member() : loginPage(returnAfterLogin, 'register'), course: () => detail(id) };
   (handlers[page] ?? home)();
-  if(page==='member') {mountMyCourses();mountPaymentOrders();}
+  if(page==='member') {mountMyCourses();mountPaymentOrders();mountCoachingCredits();}
   if(page==='member'||page==='instructor'){const parent=page==='member'?$('.member-layout > div'):$('.wrap',main);if(parent)mountMySalary(parent,request);}
   document.title = `${({ home: '學得精 • 學得快 • 學得好', courses: '探索課程', map: 'AI 學習地圖', member: '我的學習', cart: '購物車', coaching: '1 對 1 個教', admin: '管理中心', members: '會員資料', instructor: '講師專區', login: '會員登入', register: '加入會員', video: '影片學習體驗', course: '課程介紹' })[page] ?? '首頁'}｜精五門 PentaSkill`;
   window.scrollTo({ top: 0, behavior: 'instant' });
@@ -497,7 +512,7 @@ document.addEventListener('click', async e => {
     const selected=courseById(id);if(!selected){button.disabled=false;return}
     const confirmed=await confirmPurchase({title:selected.title,amount:money(selected.price)});
     if(!confirmed||!button.isConnected){button.disabled=false;return}
-    try { const result=await request('/api/payments/ecpay/checkout',{method:'POST',data:{courseId:id}});if(result.action!=='https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5')throw new Error('付款測試網址不正確');const form=document.createElement('form');form.method='POST';form.action=result.action;for(const [name,value] of Object.entries(result.fields)){const input=document.createElement('input');input.type='hidden';input.name=name;input.value=String(value);form.append(input)}document.body.append(form);form.submit(); }
+    try { const result=await request('/api/payments/ecpay/checkout',{method:'POST',data:{courseId:id,termsVersion:purchaseTermsVersion}});if(result.action!=='https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5')throw new Error('付款測試網址不正確');const form=document.createElement('form');form.method='POST';form.action=result.action;for(const [name,value] of Object.entries(result.fields)){const input=document.createElement('input');input.type='hidden';input.name=name;input.value=String(value);form.append(input)}document.body.append(form);form.submit(); }
     catch(error){toast(error.message);button.disabled=false;}
   }
   if (a === 'save-order') { const c = courseById(id); if (!c?.published) return; const existing = state.orders.find(o => o.courseId === id && o.kind === button.dataset.plan && o.amount === pricePlan(c, button.dataset.plan).amount); if (!existing) state.orders.push(createPreviewOrder(c, button.dataset.plan, crypto.randomUUID())); save(); closeDialog(); toast(existing ? '這個方案已經保存在草稿中。' : '方案草稿已保存，可在「我的學習」查看。'); }

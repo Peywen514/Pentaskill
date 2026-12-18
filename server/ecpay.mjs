@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AuthError } from './auth-core.mjs';
+import { purchaseTermsVersion } from '../src/purchase-terms.js';
 
 // All-in-one checkout uses the legacy ECPay/.NET URL encoding rules.
 export function checkMacValue(params,key,iv){
@@ -16,13 +17,17 @@ function settings(env){
   return {merchant:env.ECPAY_MERCHANT_ID,key:env.ECPAY_HASH_KEY,iv:env.ECPAY_HASH_IV,origin:url.origin};
 }
 function taipeiDate(now){const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(now)).filter(x=>x.type!=='literal').map(x=>[x.type,x.value]));return `${p.year}/${p.month}/${p.day} ${p.hour}:${p.minute}:${p.second}`}
-export async function createCheckout(db,user,courseId,env,now=Date.now()){
+export async function createCheckout(db,user,courseId,env,termsVersion,now=Date.now()){
   const config=settings(env);if(typeof courseId!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(courseId))throw new AuthError('課程不正確');
+  if(termsVersion!==purchaseTermsVersion)throw new AuthError('請閱讀並同意最新購課條款',400);
   const row=await db.prepare('SELECT id,data,published FROM courses WHERE id=?').bind(courseId).first();if(!row||!row.published)throw new AuthError('課程目前無法購買',404);
   const c=JSON.parse(row.data);if(!Number.isSafeInteger(c.price)||c.price<1||c.price>9999999)throw new AuthError('課程價格尚未設定');
   const owned=await db.prepare('SELECT 1 AS found FROM payment_entitlements WHERE user_id=? AND course_id=? AND revoked_at IS NULL UNION ALL SELECT 1 AS found FROM course_entitlements WHERE user_id=? AND course_id=? AND revoked_at IS NULL LIMIT 1').bind(user.id,courseId,user.id,courseId).first();if(owned)throw new AuthError('此課程已開通',409);
   const trade='P'+randomBytes(9).toString('hex').toUpperCase();
-  await db.prepare('INSERT INTO payment_orders(merchant_trade_no,user_id,course_id,course_title,amount,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(trade,user.id,courseId,String(c.title),c.price,'pending',now).run();
+  await db.batch([
+    db.prepare('INSERT INTO payment_orders(merchant_trade_no,user_id,course_id,course_title,amount,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(trade,user.id,courseId,String(c.title),c.price,'pending',now),
+    db.prepare('INSERT INTO purchase_terms_acceptances(merchant_trade_no,user_id,terms_version,accepted_at) VALUES (?,?,?,?)').bind(trade,user.id,termsVersion,now)
+  ]);
   const params={MerchantID:config.merchant,MerchantTradeNo:trade,MerchantTradeDate:taipeiDate(now),PaymentType:'aio',TotalAmount:String(c.price),TradeDesc:'PentaSkill course',ItemName:String(c.title).replace(/[#&<>]/g,' ').slice(0,150),ReturnURL:config.origin+'/api/payments/ecpay/notify',ClientBackURL:config.origin+'/#member',ChoosePayment:'ALL',EncryptType:'1'};
   params.CheckMacValue=checkMacValue(params,config.key,config.iv);
   return {action:'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5',fields:params,merchantTradeNo:trade};

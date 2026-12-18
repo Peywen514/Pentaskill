@@ -6,6 +6,7 @@ import { authorizeVideo, courseVideoDuration, courseVideoOutline } from './cours
 import { submitConsultation } from './consultation.mjs';
 import { ownSalary } from './finance-store.mjs';
 import { getCoachingQuote } from './coaching-quotes.mjs';
+import { getOwnCoachingCredits } from './coaching-credits.mjs';
 
 export const securityHeaders = {
   'X-Content-Type-Options':'nosniff',
@@ -46,6 +47,10 @@ export async function workerApi(request,store,env={}) {
     if(request.method==='GET' && url.pathname==='/api/admin/catalog'){await store.requireRole(token,['admin']);return json(200,await learning.catalog(true));}
     if(request.method==='GET' && url.pathname==='/api/learning'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await learning.progress(user));}
     if(request.method==='GET' && url.pathname==='/api/my-courses'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,{courses:await learning.myCourses(user)});}
+    if(request.method==='GET' && url.pathname==='/api/coaching-credits'){
+      if(env.COACHING_CREDITS_ENABLED!=='true')throw new AuthError('個教額度尚未開放',503);
+      const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await getOwnCoachingCredits(store.db,user));
+    }
     if(request.method==='GET' && url.pathname==='/api/finance/my-salary'){
       if(env.FINANCE_ENABLED!=='true')throw new AuthError('薪資功能尚未開放',503);
       const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await ownSalary(store.db,user,url.searchParams.get('month')));
@@ -74,7 +79,7 @@ export async function workerApi(request,store,env={}) {
     if(url.pathname==='/api/course-video'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await authorizeVideo(store.db,user,body.courseId,body.chapterId,env));}
     if(url.pathname==='/api/course-video/outline'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await courseVideoOutline(store.db,user,body.courseId,env));}
     if(url.pathname==='/api/course-video/duration'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await courseVideoDuration(store.db,user,body.courseId,env));}
-    if(url.pathname==='/api/payments/ecpay/checkout'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await createCheckout(store.db,user,body.courseId,env));}
+    if(url.pathname==='/api/payments/ecpay/checkout'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await createCheckout(store.db,user,body.courseId,env,body.termsVersion));}
     if(url.pathname==='/api/favorites'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await learning.setFavorite(user,body.courseId,body.selected));}
     if(url.pathname.startsWith('/api/admin/')){const user=await store.requireRole(token,['admin']);if(url.pathname==='/api/admin/category')return json(200,await learning.saveCategory(user,body));if(url.pathname==='/api/admin/course')return json(200,await learning.saveCourse(user,body));if(url.pathname==='/api/admin/role'){await learning.changeRole(user,body);return json(200,{ok:true});}}
     if(url.pathname.startsWith('/api/learning/')){const user=await store.requireRole(token,['student','instructor','admin']);if(url.pathname==='/api/learning/assessment')return json(200,await learning.assessment(user,body.answers));if(url.pathname==='/api/learning/quest')return json(200,await learning.quest(user,body.stage,body.answer));}

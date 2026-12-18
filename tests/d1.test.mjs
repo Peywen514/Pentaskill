@@ -6,9 +6,10 @@ import { D1AuthStore } from '../server/d1-store.mjs';
 import { hashPassword } from '../server/auth-core.mjs';
 import worker,{workerApi} from '../server/worker.mjs';
 import { checkMacValue, createCheckout, acceptNotification } from '../server/ecpay.mjs';
+import { purchaseTermsVersion } from '../src/purchase-terms.js';
 
 function fixture(){
-  const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');for(const name of ['0001_members.sql','0002_learning.sql','0003_initial_catalog.sql','0004_ecpay_orders.sql','0005_course_favorites.sql','0006_course_videos.sql'])sqlite.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+  const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');for(const name of ['0001_members.sql','0002_learning.sql','0003_initial_catalog.sql','0004_ecpay_orders.sql','0005_course_favorites.sql','0006_course_videos.sql','0010_purchase_terms.sql'])sqlite.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
   const db={prepare(sql){return {values:[],bind(...values){this.values=values;return this;},async first(){return sqlite.prepare(sql).get(...this.values)??null;},async all(){return {results:sqlite.prepare(sql).all(...this.values),success:true};},async run(){sqlite.prepare(sql).run(...this.values);return {results:[],success:true};}};},async batch(statements){sqlite.exec('BEGIN');try{const result=[];for(const s of statements){try{result.push(await s.all());}catch{result.push(await s.run());}}sqlite.exec('COMMIT');return result;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};
   return {sqlite,db,store:new D1AuthStore(db)};
 }
@@ -33,7 +34,9 @@ test('綠界僅在真實成功且驗簽金額正確時開通，重複通知不�
     const user=await store.createUser({email:'buyer@example.test',name:'測試學員',password:'testpassword8'});
     const env={ECPAY_MODE:'stage',ECPAY_MERCHANT_ID:'3002607',ECPAY_HASH_KEY:'pwFHCqoQZGmho4w6',ECPAY_HASH_IV:'EkRm7iFT261dpevs',ECPAY_SITE_ORIGIN:'https://staging.example'};
     await assert.rejects(createCheckout(db,user,'ai-starter',{}));
-    const checkout=await createCheckout(db,user,'ai-starter',env);assert.equal(checkout.fields.TotalAmount,'1680');
+    await assert.rejects(createCheckout(db,user,'ai-starter',env));
+    const checkout=await createCheckout(db,user,'ai-starter',env,purchaseTermsVersion);assert.equal(checkout.fields.TotalAmount,'1680');
+    assert.deepEqual({...sqlite.prepare('SELECT user_id,terms_version FROM purchase_terms_acceptances WHERE merchant_trade_no=?').get(checkout.merchantTradeNo)},{user_id:user.id,terms_version:purchaseTermsVersion});
     const token=await store.createSession(user.id);
     const ordersRequest=cookie=>new Request('https://staging.example/api/payments/orders',{headers:{Cookie:cookie}});
     const buyerCookie='__Host-pentaskill_session='+token;
@@ -85,7 +88,7 @@ test('付款通知競爭時不將不同交易編號誤認為成功',async()=>{
   const {store,sqlite,db}=fixture();try{
     const user=await store.createUser({email:'race@example.test',name:'測試學員',password:'testpassword8'});
     const env={ECPAY_MODE:'stage',ECPAY_MERCHANT_ID:'3002607',ECPAY_HASH_KEY:'pwFHCqoQZGmho4w6',ECPAY_HASH_IV:'EkRm7iFT261dpevs',ECPAY_SITE_ORIGIN:'https://staging.example'};
-    const checkout=await createCheckout(db,user,'ai-starter',env);
+    const checkout=await createCheckout(db,user,'ai-starter',env,purchaseTermsVersion);
     const payload={MerchantID:env.ECPAY_MERCHANT_ID,MerchantTradeNo:checkout.merchantTradeNo,TradeNo:'LosingTrade',TradeAmt:'1680',RtnCode:'1',SimulatePaid:'0'};
     payload.CheckMacValue=checkMacValue(payload,env.ECPAY_HASH_KEY,env.ECPAY_HASH_IV);
     const racingDb={prepare:sql=>db.prepare(sql),async batch(statements){
