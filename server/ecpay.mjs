@@ -10,13 +10,13 @@ export function checkMacValue(params,key,iv){
   return createHash('sha256').update(encoded,'utf8').digest('hex').toUpperCase();
 }
 export function validMac(params,key,iv){const received=params.CheckMacValue;if(typeof received!=='string'||!/^[A-Fa-f0-9]{64}$/.test(received))return false;return timingSafeEqual(Buffer.from(received.toUpperCase(),'ascii'),Buffer.from(checkMacValue(params,key,iv),'ascii'))}
-function settings(env){
+export function settings(env){
   if(env.ECPAY_MODE!=='stage'||!env.ECPAY_MERCHANT_ID||!env.ECPAY_HASH_KEY||!env.ECPAY_HASH_IV||!env.ECPAY_SITE_ORIGIN)throw new AuthError('付款功能尚未開放',503);
   let url;try{url=new URL(env.ECPAY_SITE_ORIGIN)}catch{throw new AuthError('付款設定不完整',503)}
   if(url.protocol!=='https:'||url.origin!==env.ECPAY_SITE_ORIGIN)throw new AuthError('付款設定不完整',503);
   return {merchant:env.ECPAY_MERCHANT_ID,key:env.ECPAY_HASH_KEY,iv:env.ECPAY_HASH_IV,origin:url.origin};
 }
-function taipeiDate(now){const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(now)).filter(x=>x.type!=='literal').map(x=>[x.type,x.value]));return `${p.year}/${p.month}/${p.day} ${p.hour}:${p.minute}:${p.second}`}
+export function taipeiDate(now){const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(now)).filter(x=>x.type!=='literal').map(x=>[x.type,x.value]));return `${p.year}/${p.month}/${p.day} ${p.hour}:${p.minute}:${p.second}`}
 export async function createCheckout(db,user,courseId,env,termsVersion,now=Date.now()){
   const config=settings(env);if(typeof courseId!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(courseId))throw new AuthError('課程不正確');
   if(termsVersion!==purchaseTermsVersion)throw new AuthError('請閱讀並同意最新購課條款',400);
