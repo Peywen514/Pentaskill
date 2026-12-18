@@ -6,6 +6,8 @@ import {createCoachingQuote,revokeCoachingQuote,listCoachingQuotes} from './coac
 import {adminFinance,addFinanceRecord,voidFinanceRecord,reconcileRecordedShare} from './finance-store.mjs';
 import {quotePanel,quoteJs} from './coaching-quote-ui.mjs';
 import {financePanelClear as financePanel,financeJsClear as financeJs} from './finance-ui.mjs';
+import {listAdminCoachingBookings,listAdminCoachingSlots,setCoachingSlot,completeCoaching,refundCoaching} from './coaching-bookings.mjs';
+import {coachingAdminPanel,coachingAdminJs} from './coaching-admin-ui.mjs';
 
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"};
 const json=(status,body)=>new Response(JSON.stringify(body),{status,headers:{...headers,'Content-Type':'application/json; charset=utf-8'}});
@@ -41,17 +43,26 @@ export async function previewAdmin(request,env,ctx){
     const actor=await db.prepare("SELECT id,email,name,role,active FROM users WHERE email=? AND role='admin' AND active=1").bind(email).first();if(!actor)throw new AuthError('未授權',403);
     const url=new URL(request.url);if(url.origin!==env.ADMIN_ORIGIN)throw new AuthError('未授權',403);
     if(request.method==='GET'){
-      if(url.pathname==='/')return new Response(html.replace('</style>',layoutCss+'</style>'),{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});
+      if(url.pathname==='/'){let page=html.replace('</style>',layoutCss+'</style>');if(env.CLOUD_PREVIEW==='true'&&env.COACHING_BOOKINGS_ENABLED==='true')page=page.replace('</main>',coachingAdminPanel+'</main>');return new Response(page,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}})}
+      if(url.pathname==='/coaching-admin-ui.js'&&env.CLOUD_PREVIEW==='true'&&env.COACHING_BOOKINGS_ENABLED==='true')return new Response(coachingAdminJs,{headers:{...headers,'Content-Type':'text/javascript; charset=utf-8'}});
       if(url.pathname==='/coaching-quote-ui.js'||url.pathname==='/finance-ui.js')return new Response(url.pathname==='/coaching-quote-ui.js'?quoteJs:financeJs,{headers:{...headers,'Content-Type':'text/javascript; charset=utf-8'}});
       if(url.pathname==='/api/members')return json(200,await new D1AuthStore(db).listMembers({search:url.searchParams.get('search')??'',page:url.searchParams.get('page')??1}));
       if(url.pathname==='/api/catalog')return json(200,await new LearningStore(db).catalog(true));
       if(url.pathname==='/api/coaching-quote/list')return json(200,{...await listCoachingQuotes(db,Number(url.searchParams.get('page')??1)),siteOrigin:siteOrigin(env.QUOTE_SITE_ORIGIN)});
       if(url.pathname==='/api/finance')return json(200,await adminFinance(db,url.searchParams.get('month')));
+      if(url.pathname==='/api/coaching/bookings'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);return json(200,await listAdminCoachingBookings(db));}
+      if(url.pathname==='/api/coaching/slots'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);return json(200,await listAdminCoachingSlots(db));}
       if(url.pathname==='/api/finance/people'){const rows=await db.prepare('SELECT id,name,role,active FROM users ORDER BY name,id LIMIT 1001').all();if(rows.results.length>1000)throw new AuthError('帳號數量過多',503);return json(200,{people:rows.results.map(r=>({id:r.id,name:r.name,role:r.role,active:!!r.active}))});}
     }
-    const paths=['/api/coaching-quote/create','/api/coaching-quote/revoke','/api/finance/record','/api/finance/void','/api/finance/share/reconcile'];
+    const paths=['/api/coaching-quote/create','/api/coaching-quote/revoke','/api/finance/record','/api/finance/void','/api/finance/share/reconcile','/api/coaching/slot','/api/coaching/complete','/api/coaching/refund'];
     if(request.method!=='POST'||!paths.includes(url.pathname))return json(404,{error:'找不到這個服務'});
     const body=await parseBody(request,env.ADMIN_ORIGIN);
+    if(url.pathname.startsWith('/api/coaching/')){
+      if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);
+      if(url.pathname==='/api/coaching/slot')return json(200,await setCoachingSlot(db,actor,body));
+      if(url.pathname==='/api/coaching/complete')return json(200,await completeCoaching(db,actor,body));
+      return json(200,await refundCoaching(db,actor,body));
+    }
     if(url.pathname==='/api/coaching-quote/create')return json(200,{...await createCoachingQuote(db,actor,body),siteOrigin:siteOrigin(env.QUOTE_SITE_ORIGIN)});
     if(url.pathname==='/api/coaching-quote/revoke')return json(200,await revokeCoachingQuote(db,actor,body.id));
     if(url.pathname==='/api/finance/record')return json(200,await addFinanceRecord(db,actor,body));

@@ -8,21 +8,33 @@ import {fileURLToPath} from 'node:url';
 import {D1AuthStore} from '../server/d1-store.mjs';
 import {workerApi} from '../server/worker.mjs';
 import {isolatedAdmin} from '../server/admin-isolated.mjs';
+import {previewAdmin} from '../server/cloud-preview-admin.mjs';
+import {coachingExpiry} from '../server/coaching-credits.mjs';
 
 const sitePort=Number(process.argv[2]??4193),adminPort=Number(process.argv[3]??4194),siteOrigin=`http://127.0.0.1:${sitePort}`,adminOrigin=`http://127.0.0.1:${adminPort}`;
+const coachingPreview=process.argv[4]==='coaching';
 if(![sitePort,adminPort].every(port=>Number.isInteger(port)&&port>=1024&&port<=65535&&port!==4175)||sitePort===adminPort)throw Error('Invalid preview ports');
 const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
 const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');
-for(const name of ['0001_members.sql','0002_learning.sql','0003_initial_catalog.sql','0004_ecpay_orders.sql','0005_course_favorites.sql','0006_course_videos.sql','0007_finance.sql','0008_coaching_quotes.sql','0009_coaching_credit_ledger.sql','0010_purchase_terms.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql','0013_quote_test_orders.sql','0014_cloud_cart.sql'])sqlite.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+for(const name of ['0001_members.sql','0002_learning.sql','0003_initial_catalog.sql','0004_ecpay_orders.sql','0005_course_favorites.sql','0006_course_videos.sql','0007_finance.sql','0008_coaching_quotes.sql','0009_coaching_credit_ledger.sql','0010_purchase_terms.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql','0013_quote_test_orders.sql','0014_cloud_cart.sql','0015_coaching_slots.sql'])sqlite.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
 sqlite.prepare('INSERT INTO users(id,email,name,password_hash,role,active,created_at) VALUES (?,?,?,?,?,?,?)').run('preview-admin','admin@example.test','測試管理員','unusable','admin',1,Date.now());
 const db={prepare(sql){return {values:[],bind(...values){this.values=values;return this},async first(){return sqlite.prepare(sql).get(...this.values)??null},async all(){return {results:sqlite.prepare(sql).all(...this.values)}},async run(){const result=sqlite.prepare(sql).run(...this.values);return {success:true,meta:{changes:result.changes}}}}},async batch(statements){sqlite.exec('BEGIN');try{const out=[];for(const statement of statements)out.push(await statement.all());sqlite.exec('COMMIT');return out}catch(error){sqlite.exec('ROLLBACK');throw error}}};
-const store=new D1AuthStore(db),siteEnv={DB:db,CLOUD_PREVIEW:'true',CLOUD_CART_ENABLED:'true',COACHING_QUOTES_ENABLED:'true',COACHING_CREDITS_ENABLED:'true'},adminEnv={DB:db,ADMIN_EMAIL:'admin@example.test',ADMIN_ACCESS_AUD:'local-test',ADMIN_ORIGIN:adminOrigin,COACHING_QUOTES_ENABLED:'true',QUOTE_SITE_ORIGIN:siteOrigin},ctx={access:{aud:'local-test',getIdentity:async()=>({email:'admin@example.test'})}};
+const store=new D1AuthStore(db),siteEnv={DB:db,CLOUD_PREVIEW:'true',CLOUD_CART_ENABLED:'true',COACHING_QUOTES_ENABLED:'true',COACHING_CREDITS_ENABLED:'true',...(coachingPreview?{COACHING_BOOKINGS_ENABLED:'true'}:{})},adminEnv={DB:db,ADMIN_EMAIL:'admin@example.test',ADMIN_ACCESS_AUD:'local-test',ADMIN_ORIGIN:adminOrigin,COACHING_QUOTES_ENABLED:'true',QUOTE_SITE_ORIGIN:siteOrigin,...(coachingPreview?{CLOUD_PREVIEW:'true',COACHING_BOOKINGS_ENABLED:'true'}:{})},ctx={access:{aud:'local-test',getIdentity:async()=>({email:'admin@example.test'})}};
+if(coachingPreview){
+  const now=Date.now(),teacher='preview-teacher',student=await store.createUser({email:'student@example.test',name:'合成學員',password:'synthetic-only-123'});
+  sqlite.prepare('INSERT INTO users(id,email,name,password_hash,role,active,created_at) VALUES (?,?,?,?,?,1,?)').run(teacher,'teacher@example.test','示範講師','unusable','instructor',now);
+  sqlite.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES('preview-grant',?,'grant',2,'preview-order','合成示範堂數',?)").run(student.id,now);
+  sqlite.prepare("INSERT INTO coaching_credit_lots(grant_id,expires_at) VALUES('preview-grant',?)").run(coachingExpiry(now));
+  const slot=sqlite.prepare('INSERT INTO coaching_slots VALUES(?,?,1,?,?)'),first=Math.ceil((now+96*3600000)/3600000)*3600000;
+  slot.run(teacher,first,'preview-admin',now);slot.run(teacher,first+3600000,'preview-admin',now);
+  console.log('Synthetic coaching preview: student@example.test / synthetic-only-123 (memory only).');
+}
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.jpeg':'image/jpeg'};
 async function requestFrom(req,origin){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>32768)throw Error('Request too large');chunks.push(chunk)}const options={method:req.method,headers:req.headers};if(!['GET','HEAD'].includes(req.method))options.body=Buffer.concat(chunks);return new Request(origin+req.url,options)}
 async function send(res,response){res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()))}
 createServer(async(req,res)=>{try{
   if(req.headers.host!==`127.0.0.1:${adminPort}`||!['GET','POST'].includes(req.method)){res.writeHead(403).end();return}
-  await send(res,await isolatedAdmin(await requestFrom(req,adminOrigin),adminEnv,ctx));
+  await send(res,await (coachingPreview?previewAdmin:isolatedAdmin)(await requestFrom(req,adminOrigin),adminEnv,ctx));
 }catch{res.writeHead(500).end('Preview error')}}).listen(adminPort,'127.0.0.1',()=>console.log(`Admin preview: ${adminOrigin}/`));
 createServer(async(req,res)=>{try{
   if(req.headers.host!==`127.0.0.1:${sitePort}`){res.writeHead(403).end();return}

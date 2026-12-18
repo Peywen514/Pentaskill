@@ -4,12 +4,50 @@ import {AuthError} from './auth-core.mjs';
 const validId=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(value);
 
 // These operations remain disabled until credit expiry and isolated acceptance are complete.
+export async function listCoachingSlots(db,now=Date.now()){
+  const rows=await db.prepare(`SELECT s.instructor_id,u.name,s.starts_at FROM coaching_slots s JOIN users u ON u.id=s.instructor_id
+    WHERE s.enabled=1 AND u.role='instructor' AND u.active=1 AND s.starts_at>=? AND s.starts_at<=?
+    AND NOT EXISTS(SELECT 1 FROM coaching_bookings b WHERE b.instructor_id=s.instructor_id AND b.starts_at=s.starts_at AND b.status='reserved')
+    ORDER BY s.starts_at,s.instructor_id LIMIT 201`).bind(now+72*3600000,now+180*86400000).all();
+  return {slots:rows.results.slice(0,200).map(r=>({instructorId:r.instructor_id,instructorName:r.name,startsAt:r.starts_at})),hasMore:rows.results.length>200};
+}
+export async function listOwnCoachingBookings(db,user){
+  const rows=await db.prepare(`SELECT b.id,b.starts_at,b.topic,b.status,u.name AS instructor_name FROM coaching_bookings b JOIN users u ON u.id=b.instructor_id
+    WHERE b.user_id=? ORDER BY b.starts_at DESC,b.id DESC LIMIT 201`).bind(user.id).all();
+  return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,topic:r.topic,status:r.status,instructorName:r.instructor_name})),hasMore:rows.results.length>200};
+}
+export async function listAdminCoachingBookings(db){
+  const rows=await db.prepare(`SELECT b.id,b.starts_at,b.topic,b.status,s.name AS student_name,i.name AS instructor_name,
+    EXISTS(SELECT 1 FROM coaching_credit_ledger r WHERE r.reference_id=b.id AND r.kind='refund') AS refunded
+    FROM coaching_bookings b JOIN users s ON s.id=b.user_id JOIN users i ON i.id=b.instructor_id ORDER BY b.starts_at DESC,b.id DESC LIMIT 201`).all();
+  return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,topic:r.topic,status:r.status,studentName:r.student_name,instructorName:r.instructor_name,refunded:!!r.refunded})),hasMore:rows.results.length>200};
+}
+export async function listAdminCoachingSlots(db,now=Date.now()){
+  const rows=await db.prepare(`SELECT s.instructor_id,s.starts_at,s.enabled,u.name,EXISTS(SELECT 1 FROM coaching_bookings b
+    WHERE b.instructor_id=s.instructor_id AND b.starts_at=s.starts_at AND b.status='reserved') AS booked
+    FROM coaching_slots s JOIN users u ON u.id=s.instructor_id WHERE s.starts_at>? ORDER BY s.starts_at,s.instructor_id LIMIT 201`).bind(now).all();
+  return {slots:rows.results.slice(0,200).map(r=>({instructorId:r.instructor_id,instructorName:r.name,startsAt:r.starts_at,enabled:!!r.enabled,booked:!!r.booked})),hasMore:rows.results.length>200};
+}
+export async function setCoachingSlot(db,actor,input,now=Date.now()){
+  if(!validId(actor?.id)||typeof actor.email!=='string'||!input||!validId(input.instructorId)||!Number.isSafeInteger(input.startsAt)||input.startsAt%3600000!==0||input.startsAt<=now||input.startsAt>now+180*86400000||typeof input.enabled!=='boolean'||(input.enabled&&input.startsAt<now+72*3600000))throw new AuthError('排班資料不正確');
+  const [changed]=await db.batch([
+    db.prepare(`INSERT INTO coaching_slots(instructor_id,starts_at,enabled,updated_by,updated_at)
+      SELECT i.id,?,?,?,? FROM users i WHERE i.id=? AND i.role='instructor' AND (?=0 OR i.active=1)
+      AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1)
+      AND NOT EXISTS(SELECT 1 FROM coaching_bookings WHERE instructor_id=i.id AND starts_at=? AND status='reserved')
+      ON CONFLICT(instructor_id,starts_at) DO UPDATE SET enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=excluded.updated_at RETURNING instructor_id`).bind(input.startsAt,input.enabled?1:0,actor.id,now,input.instructorId,input.enabled?1:0,actor.id,actor.email,input.startsAt),
+    db.prepare("INSERT INTO admin_audit(id,actor_id,action,target,detail,created_at) SELECT ?,?,'coaching.slot',?,?,? WHERE changes()=1").bind(randomUUID(),actor.id,input.instructorId,JSON.stringify({startsAt:input.startsAt,enabled:input.enabled}),now)
+  ]);
+  if(!changed.results.length)throw new AuthError('管理員、講師或時段狀態已變更；已有預約的時段不能關閉',409);
+  return {ok:true};
+}
+
 export async function reserveCoaching(db,user,input,now=Date.now()){
   if(!input||!validId(input.instructorId)||!Number.isSafeInteger(input.startsAt)||input.startsAt%3600000!==0||input.startsAt<now+72*3600000||input.startsAt>now+180*86400000||typeof input.topic!=='string'||input.topic.trim().length<4||input.topic.trim().length>500)throw new AuthError('預約資料不正確');
   const id=randomUUID();
   try{
     const [booking]=await db.batch([
-      db.prepare("INSERT INTO coaching_bookings(id,user_id,instructor_id,starts_at,topic,status,created_at,updated_at) SELECT ?,u.id,i.id,?,?,'reserved',?,? FROM users u JOIN users i ON i.id=? AND i.role='instructor' AND i.active=1 WHERE u.id=? AND u.active=1 RETURNING id").bind(id,input.startsAt,input.topic.trim(),now,now,input.instructorId,user.id),
+      db.prepare("INSERT INTO coaching_bookings(id,user_id,instructor_id,starts_at,topic,status,created_at,updated_at) SELECT ?,u.id,i.id,?,?,'reserved',?,? FROM users u JOIN users i ON i.id=? AND i.role='instructor' AND i.active=1 JOIN coaching_slots s ON s.instructor_id=i.id AND s.starts_at=? AND s.enabled=1 WHERE u.id=? AND u.active=1 RETURNING id").bind(id,input.startsAt,input.topic.trim(),now,now,input.instructorId,input.startsAt,user.id),
       db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'reserve',1,id,user_id,'預約個教',? FROM coaching_bookings WHERE id=?").bind(randomUUID(),now,id)
     ]);
     if(!booking.results.length)throw new AuthError('帳號或講師不可預約',409);
@@ -39,7 +77,7 @@ function validateReview(actor,input){
 export async function completeCoaching(db,actor,input,now=Date.now()){
   validateReview(actor,input);
   const [changed]=await db.batch([
-    db.prepare("UPDATE coaching_bookings SET status='completed',updated_at=? WHERE id=? AND status='reserved' AND starts_at<=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) RETURNING id").bind(now,input.id,now,actor.id,actor.email),
+    db.prepare("UPDATE coaching_bookings SET status='completed',updated_at=? WHERE id=? AND status='reserved' AND starts_at<=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) RETURNING id").bind(now,input.id,now-3600000,actor.id,actor.email),
     db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'consume',1,id,?,?,? FROM coaching_bookings WHERE id=? AND changes()=1").bind(randomUUID(),actor.id,input.reason.trim(),now,input.id)
   ]);
   if(!changed.results.length)throw new AuthError('預約狀態、上課時間或管理員身分不正確',409);
