@@ -30,3 +30,27 @@ export async function cancelCoaching(db,user,id,now=Date.now()){
   if(!changed.results.length)throw new AuthError('預約不存在、已取消或距離上課不足 48 小時',409);
   return {ok:true};
 }
+
+function validateReview(actor,input){
+  if(!validId(actor?.id)||typeof actor.email!=='string'||!validId(input?.id)||typeof input.reason!=='string'||!input.reason.trim()||input.reason.trim().length>500)throw new AuthError('確認資料不正確');
+}
+
+// Manual confirmation is intentionally separate from attendance-provider events.
+export async function completeCoaching(db,actor,input,now=Date.now()){
+  validateReview(actor,input);
+  const [changed]=await db.batch([
+    db.prepare("UPDATE coaching_bookings SET status='completed',updated_at=? WHERE id=? AND status='reserved' AND starts_at<=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) RETURNING id").bind(now,input.id,now,actor.id,actor.email),
+    db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'consume',1,id,?,?,? FROM coaching_bookings WHERE id=? AND changes()=1").bind(randomUUID(),actor.id,input.reason.trim(),now,input.id)
+  ]);
+  if(!changed.results.length)throw new AuthError('預約狀態、上課時間或管理員身分不正確',409);
+  return {ok:true};
+}
+
+export async function refundCoaching(db,actor,input,now=Date.now()){
+  validateReview(actor,input);
+  const [result]=await db.batch([
+    db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,b.user_id,'refund',1,b.id,?,?,? FROM coaching_bookings b WHERE b.id=? AND b.status='completed' AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) AND NOT EXISTS(SELECT 1 FROM coaching_credit_ledger WHERE kind='refund' AND reference_id=b.id) RETURNING id").bind(randomUUID(),actor.id,input.reason.trim(),now,input.id,actor.id,actor.email)
+  ]);
+  if(!result.results.length)throw new AuthError('預約未完成、已退還或管理員身分不正確',409);
+  return {ok:true};
+}
