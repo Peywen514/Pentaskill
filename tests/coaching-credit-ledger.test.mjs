@@ -46,3 +46,23 @@ test('個教額度僅依登入者查詢並計算可用、保留及已使用',asy
     assert.deepEqual(await response.json(),result);
   }finally{db.close()}
 });
+
+test('到期提醒涵蓋未使用及已保留堂數，不含已使用及已到期批次',async()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    db.exec("PRAGMA foreign_keys=ON; CREATE TABLE users(id TEXT PRIMARY KEY); INSERT INTO users VALUES('a'),('teacher')");
+    for(const f of ['0009_coaching_credit_ledger.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+    const now=Date.parse('2026-01-31T12:00:00+08:00'),deadline=Date.parse('2026-02-28T12:00:00+08:00');
+    const insert=db.prepare('INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES(?,?,?,?,?,?,?)');
+    insert.run('soon','a','grant',3,'o1','測試',now-1000);insert.run('later','a','grant',4,'o2','測試',now-1000);insert.run('old','a','grant',2,'o3','測試',now-1000);
+    db.prepare('INSERT INTO coaching_credit_lots VALUES(?,?)').run('soon',deadline);
+    db.prepare('INSERT INTO coaching_credit_lots VALUES(?,?)').run('later',deadline+1);
+    db.prepare('INSERT INTO coaching_credit_lots VALUES(?,?)').run('old',now);
+    const booking=db.prepare("INSERT INTO coaching_bookings VALUES(?,?,?,?,'合成測試','reserved',?,?)");
+    booking.run('b1','a','teacher',now+3600000,now,now);booking.run('b2','a','teacher',now+7200000,now,now);
+    insert.run('r1','a','reserve',1,'b1','預約',now);insert.run('r2','a','reserve',1,'b2','預約',now);insert.run('c1','a','consume',1,'b1','完成',now);
+    const adapter={prepare(sql){return {bind(...args){return {async all(){return {results:db.prepare(sql).all(...args)}}}}}}};
+    const r=await getOwnCoachingCredits(adapter,{id:'a'},now);
+    assert.deepEqual([r.available,r.reserved,r.used,r.remaining,r.expiringSoon,r.expired],[5,1,1,6,2,2]);
+  }finally{db.close()}
+});
