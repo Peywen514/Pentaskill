@@ -335,7 +335,7 @@ async function mountCoachingCredits() {
     const data=await request('/api/coaching-credits');if(!parent.isConnected)return;
     const panel=document.createElement('section');panel.className='panel';
     const heading=document.createElement('h2');heading.textContent='我的個教堂數';
-    const summary=document.createElement('p');summary.textContent=`可用 ${data.available} 堂 · 已保留 ${data.reserved} 堂 · 已使用 ${data.used} 堂`;
+    const summary=document.createElement('p');summary.textContent=`可用 ${data.available} 堂 · 已保留 ${data.reserved} 堂 · 已使用 ${data.used} 堂 · 已到期 ${data.expired} 堂`;
     const title=document.createElement('h3');title.textContent='堂數異動紀錄';panel.append(heading,summary,title);
     const labels={grant:'增加',reserve:'預約保留',consume:'扣除',release:'釋放保留',refund:'退還'};
     if(!data.records.length){const empty=document.createElement('p');empty.textContent='目前沒有堂數異動紀錄。';panel.append(empty)}

@@ -16,7 +16,7 @@ export async function reserveCoaching(db,user,input,now=Date.now()){
     return {id};
   }catch(error){
     if(error instanceof AuthError)throw error;
-    if(/insufficient available credits|UNIQUE constraint failed/i.test(String(error.message)))throw new AuthError('可用堂數不足或時段已被預約',409);
+    if(/insufficient available credits|no valid credit for booking|UNIQUE constraint failed/i.test(String(error.message)))throw new AuthError('可用堂數不足、堂數已到期或時段已被預約',409);
     throw error;
   }
 }

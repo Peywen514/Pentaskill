@@ -30,13 +30,16 @@ test('個教帳本防止超額預約、重複結算與改寫歷史',()=>{
 test('個教額度僅依登入者查詢並計算可用、保留及已使用',async()=>{
   const db=new DatabaseSync(':memory:');
   try{
-    db.exec("CREATE TABLE users(id TEXT PRIMARY KEY); INSERT INTO users VALUES ('a'),('b')");
-    db.exec(readFileSync(new URL('../migrations/0009_coaching_credit_ledger.sql',import.meta.url),'utf8'));
+    db.exec("CREATE TABLE users(id TEXT PRIMARY KEY); INSERT INTO users VALUES ('a'),('b'),('teacher')");
+    for(const f of ['0009_coaching_credit_ledger.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
     const insert=db.prepare('INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES(?,?,?,?,?,?,?)');
-    for(const row of [['1','a','grant',5,'order','購買',1],['2','a','reserve',1,'booking','預約',2],['3','a','consume',1,'booking','完成',3],['4','a','reserve',1,'booking2','預約',4],['5','b','grant',9,'other','購買',5]])insert.run(...row);
+    insert.run('1','a','grant',5,'order','購買',1);insert.run('5','b','grant',9,'other','購買',1);
+    db.exec("INSERT INTO coaching_credit_lots VALUES ('1',2000000000000),('5',2000000000000); INSERT INTO coaching_bookings VALUES ('booking','a','teacher',100,'合成測試','reserved',1,1),('booking2','a','teacher',200,'合成測試','reserved',1,1)");
+    for(const row of [['2','a','reserve',1,'booking','預約',2],['3','a','consume',1,'booking','完成',3],['4','a','reserve',1,'booking2','預約',4]])insert.run(...row);
     const adapter={prepare(sql){return {bind(...args){return {async all(){return {results:db.prepare(sql).all(...args)}}}}}}};
     const result=await getOwnCoachingCredits(adapter,{id:'a'});
     assert.deepEqual([result.available,result.reserved,result.used],[3,1,1]);assert.equal(result.records.length,4);
+    const expired=await getOwnCoachingCredits(adapter,{id:'a'},2000000000000);assert.deepEqual([expired.available,expired.expired,expired.reserved,expired.used],[0,3,1,1]);
     const request=new Request('https://site.example/api/coaching-credits');
     assert.equal((await workerApi(request,{db:adapter,requireRole:async()=>{throw Object.assign(new Error(),{status:401})}},{COACHING_CREDITS_ENABLED:'false'})).status,503);
     const response=await workerApi(request,{db:adapter,requireRole:async()=>({id:'a'})},{COACHING_CREDITS_ENABLED:'true'});
