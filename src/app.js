@@ -316,6 +316,19 @@ async function coachingQuote(id) {
     const expiry=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'medium',timeStyle:'short'}).format(new Date(quote.expiresAt));
     const plan=[quote.courseId?'錄播課程':'',quote.credits>0?'1 對 1 個教':''].filter(Boolean).join(' ＋ ');
     panel.innerHTML=`<div class="personal-quote-top"><div><span class="personal-quote-tag">專屬方案</span><h2>${escape(quote.courseTitle||'專屬個教方案')}</h2><p>${escape(plan)}</p></div><span class="personal-quote-symbol" aria-hidden="true">✦</span></div><div class="personal-quote-content"><h3>為你安排的學習內容</h3><p class="personal-quote-description">${escape(quote.description)}</p><div class="personal-quote-details">${quote.courseId?`<div><span>錄播課程</span><strong>${escape(quote.courseTitle)}</strong></div>`:''}${quote.credits>0?`<div><span>個教堂數</span><strong>${escape(quote.credits)} 堂</strong></div>`:''}<div><span>報價有效至</span><strong>${escape(expiry)}</strong><small>台北時間</small></div></div><div class="personal-quote-total"><div><span>專屬報價</span><strong>${money(quote.amount)}</strong></div><button class="button" type="button" disabled>確認方案並結帳</button></div><p class="personal-quote-note">目前為測試預覽，陪跑結帳功能尚在建置中；尚未付款或開通課程。</p></div>`;
+    const button=panel.querySelector('button'),note=panel.querySelector('.personal-quote-note');
+    const status=await request('/api/payments/status');if(!panel.isConnected)return;
+    if(status.quoteStageAvailable){button.disabled=false;note.textContent='目前僅開放測試付款，不會進行正式收款。';button.addEventListener('click',async()=>{
+      button.disabled=true;
+      try{
+        if(!await confirmPurchase({title:quote.courseTitle||'專屬個教方案',amount:money(quote.amount)})||!panel.isConnected)return;
+        const result=await request('/api/payments/ecpay/quote-checkout',{method:'POST',data:{quoteId:id,termsVersion:purchaseTermsVersion}});
+        if(result.action!=='https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5')throw new Error('付款測試網址不正確');
+        const form=document.createElement('form');form.method='POST';form.action=result.action;
+        for(const [name,value] of Object.entries(result.fields)){const field=document.createElement('input');field.type='hidden';field.name=name;field.value=String(value);form.append(field)}
+        document.body.append(form);form.submit();
+      }catch(error){note.textContent=error.message}finally{if(panel.isConnected)button.disabled=false}
+    })}
   } catch(error) { if(panel.isConnected)panel.innerHTML=`<p role="alert">${escape(error.message)}</p>`; }
 }
 function member() {
@@ -353,7 +366,7 @@ async function mountPaymentOrders() {
       try {
         const data=await request('/api/payments/orders');if(!panel.isConnected)return;
         list.replaceChildren();status.textContent=data.orders.length?'':'目前沒有測試付款紀錄。';
-        for(const order of data.orders){const row=document.createElement('div'),title=document.createElement('strong'),state=document.createElement('span');row.className='order-item';title.textContent=order.title;state.textContent=order.status==='paid'?(order.active?'付款成功，課程已開通':'付款成功，請聯絡客服確認課程權限'):'付款狀態確認中；若尚未付款，請先完成付款。';row.append(title,state);list.append(row)}
+        for(const order of data.orders){const row=document.createElement('div'),title=document.createElement('strong'),state=document.createElement('span');row.className='order-item';title.textContent=order.title;state.textContent=order.status==='paid'?(order.type==='quote'?'測試付款成功，請查看我的課程及個教堂數。':order.active?'付款成功，課程已開通':'付款成功，請聯絡客服確認課程權限'):'付款狀態確認中；若尚未付款，請先完成付款。';row.append(title,state);list.append(row)}
       }catch(error){if(panel.isConnected)status.textContent='無法載入付款紀錄，請稍後再試。'}finally{button.disabled=false}
     };
     button.addEventListener('click',()=>{load();mountMyCourses()});await load();

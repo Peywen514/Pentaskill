@@ -10,16 +10,20 @@ export async function createQuoteTestCheckout(db,user,quoteId,env,termsVersion,n
   if(termsVersion!==purchaseTermsVersion)throw new AuthError('請閱讀並同意最新購課條款');
   if(typeof quoteId!=='string'||!/^[0-9a-f-]{36}$/i.test(quoteId))throw new AuthError('報價不存在',404);
   const trade='Q'+randomBytes(9).toString('hex').toUpperCase();
-  let result;
+  let result,order;
   try{[result]=await db.batch([
     db.prepare(`INSERT INTO quote_test_orders(merchant_trade_no,quote_id,user_id,course_id,course_title,credits,amount,terms_version,accepted_at,status)
       SELECT ?,q.id,q.user_id,q.course_id,q.course_title,q.credits,q.amount,?,?,'pending' FROM coaching_quotes q JOIN users u ON u.id=q.user_id AND u.active=1
       WHERE q.id=? AND q.user_id=? AND q.revoked_at IS NULL AND q.expires_at>? RETURNING *`).bind(trade,termsVersion,now,quoteId,user.id,now)
-  ]);}catch(error){if(/UNIQUE constraint failed/i.test(String(error.message)))throw new AuthError('此報價已有訂單，請聯絡管理員確認',409);throw error}
-  const order=result.results[0];if(!order)throw new AuthError('報價不存在或已失效',404);
-  const params={MerchantID:config.merchant,MerchantTradeNo:trade,MerchantTradeDate:taipeiDate(now),PaymentType:'aio',TotalAmount:String(order.amount),TradeDesc:'PentaSkill quote',ItemName:String(order.course_title||'PentaSkill coaching').replace(/[#&<>]/g,' ').slice(0,150),ReturnURL:config.origin+'/api/payments/ecpay/quote-notify',ClientBackURL:config.origin+'/#member',ChoosePayment:'ALL',EncryptType:'1'};
+  ]);order=result.results[0];}catch(error){
+    if(!/UNIQUE constraint failed/i.test(String(error.message)))throw error;
+    order=await db.prepare("SELECT o.* FROM quote_test_orders o JOIN coaching_quotes q ON q.id=o.quote_id JOIN users u ON u.id=o.user_id AND u.active=1 WHERE o.quote_id=? AND o.user_id=? AND q.revoked_at IS NULL AND q.expires_at>?").bind(quoteId,user.id,now).first();
+    if(!order||order.status!=='pending'||order.terms_version!==termsVersion)throw new AuthError('此報價已有訂單，請聯絡管理員確認',409);
+  }
+  if(!order)throw new AuthError('報價不存在或已失效',404);
+  const params={MerchantID:config.merchant,MerchantTradeNo:order.merchant_trade_no,MerchantTradeDate:taipeiDate(order.accepted_at),PaymentType:'aio',TotalAmount:String(order.amount),TradeDesc:'PentaSkill quote',ItemName:String(order.course_title||'PentaSkill coaching').replace(/[#&<>]/g,' ').slice(0,150),ReturnURL:config.origin+'/api/payments/ecpay/quote-notify',ClientBackURL:config.origin+'/#member',ChoosePayment:'ALL',EncryptType:'1'};
   params.CheckMacValue=checkMacValue(params,config.key,config.iv);
-  return {action:'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5',fields:params,merchantTradeNo:trade};
+  return {action:'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5',fields:params,merchantTradeNo:order.merchant_trade_no};
 }
 
 function paymentTime(value,now){

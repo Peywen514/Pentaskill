@@ -2,14 +2,14 @@ import { AuthError } from './auth-core.mjs';
 
 const validId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(value);
 function checkEnabled(env){if(env.COURSE_VIDEO_ENABLED!=='true'||!env.STREAM || typeof env.STREAM.video!=='function')throw new AuthError('課程影片尚未開放',503)}
-async function requireAccess(db,user,courseId){
+async function requireAccess(db,user,courseId,env){
   const access=await db.prepare('SELECT 1 AS found FROM course_entitlements WHERE user_id=? AND course_id=? AND revoked_at IS NULL UNION ALL SELECT 1 AS found FROM payment_entitlements WHERE user_id=? AND course_id=? AND revoked_at IS NULL LIMIT 1').bind(user.id,courseId,user.id,courseId).first();
-  if(!access)throw new AuthError('尚未取得課程觀看權限',403);
+  if(!access){if(env.CLOUD_PREVIEW==='true'&&env.QUOTE_TEST_PAYMENTS_ENABLED==='true'&&env.ECPAY_MODE==='stage'){const quote=await db.prepare('SELECT 1 AS found FROM quote_test_course_entitlements WHERE user_id=? AND course_id=? AND revoked_at IS NULL LIMIT 1').bind(user.id,courseId).first();if(quote)return}throw new AuthError('尚未取得課程觀看權限',403)}
 }
 export async function courseVideoOutline(db,user,courseId,env){
   checkEnabled(env);
   if(!validId(courseId))throw new AuthError('課程不正確');
-  await requireAccess(db,user,courseId);
+  await requireAccess(db,user,courseId,env);
   const host=env.STREAM_PLAYER_HOST;
   if(typeof host!=='string'||!/^customer-[a-z0-9]+\.cloudflarestream\.com$/.test(host))throw new AuthError('影片播放設定不完整',503);
   const row=await db.prepare('SELECT data FROM courses WHERE id=?').bind(courseId).first();
@@ -30,7 +30,7 @@ export async function courseVideoOutline(db,user,courseId,env){
 export async function authorizeVideo(db,user,courseId,chapterId,env,now=Date.now()) {
   checkEnabled(env);
   if(!validId(courseId)||!validId(chapterId))throw new AuthError('課程或章節不正確');
-  await requireAccess(db,user,courseId);
+  await requireAccess(db,user,courseId,env);
   const row=await db.prepare('SELECT c.data,v.stream_video_id FROM courses c JOIN course_videos v ON v.course_id=c.id WHERE c.id=? AND v.chapter_id=?').bind(courseId,chapterId).first();
   if(!row)throw new AuthError('影片尚未提供',404);
   const data=JSON.parse(row.data);
@@ -46,7 +46,7 @@ export async function authorizeVideo(db,user,courseId,chapterId,env,now=Date.now
 
 export async function courseVideoDuration(db,user,courseId,env){
   checkEnabled(env);if(!validId(courseId))throw new AuthError('課程不正確');
-  await requireAccess(db,user,courseId);
+  await requireAccess(db,user,courseId,env);
   const course=await db.prepare('SELECT data FROM courses WHERE id=?').bind(courseId).first();
   if(!course)throw new AuthError('課程不存在',404);
   const data=JSON.parse(course.data);

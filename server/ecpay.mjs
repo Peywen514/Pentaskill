@@ -23,6 +23,7 @@ export async function createCheckout(db,user,courseId,env,termsVersion,now=Date.
   const row=await db.prepare('SELECT id,data,published FROM courses WHERE id=?').bind(courseId).first();if(!row||!row.published)throw new AuthError('課程目前無法購買',404);
   const c=JSON.parse(row.data);if(!Number.isSafeInteger(c.price)||c.price<1||c.price>9999999)throw new AuthError('課程價格尚未設定');
   const owned=await db.prepare('SELECT 1 AS found FROM payment_entitlements WHERE user_id=? AND course_id=? AND revoked_at IS NULL UNION ALL SELECT 1 AS found FROM course_entitlements WHERE user_id=? AND course_id=? AND revoked_at IS NULL LIMIT 1').bind(user.id,courseId,user.id,courseId).first();if(owned)throw new AuthError('此課程已開通',409);
+  if(env.CLOUD_PREVIEW==='true'&&env.QUOTE_TEST_PAYMENTS_ENABLED==='true'&&env.ECPAY_MODE==='stage'&&await db.prepare('SELECT 1 AS found FROM quote_test_course_entitlements WHERE user_id=? AND course_id=? AND revoked_at IS NULL LIMIT 1').bind(user.id,courseId).first())throw new AuthError('此課程已開通',409);
   const trade='P'+randomBytes(9).toString('hex').toUpperCase();
   await db.batch([
     db.prepare('INSERT INTO payment_orders(merchant_trade_no,user_id,course_id,course_title,amount,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(trade,user.id,courseId,String(c.title),c.price,'pending',now),

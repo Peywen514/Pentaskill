@@ -19,7 +19,7 @@ test('專屬報價測試付款依歸屬及驗簽一次核發課程與六個月�
     await assert.rejects(createQuoteTestCheckout(db,{id:'b'},id,env,purchaseTermsVersion,now));
     await assert.rejects(createQuoteTestCheckout(db,{id:'a'},id,env,'old',now));
     const checkout=await createQuoteTestCheckout(db,{id:'a'},id,env,purchaseTermsVersion,now);
-    await assert.rejects(createQuoteTestCheckout(db,{id:'a'},id,env,purchaseTermsVersion,now),e=>e.status===409);
+    const retry=await createQuoteTestCheckout(db,{id:'a'},id,env,purchaseTermsVersion,now);assert.equal(retry.merchantTradeNo,checkout.merchantTradeNo);
     const body={MerchantID:'test',MerchantTradeNo:checkout.merchantTradeNo,TradeNo:'trade1',TradeAmt:'500',RtnCode:'1',SimulatePaid:'0',PaymentDate:taipeiDate(now)};
     const sign=p=>({...p,CheckMacValue:checkMacValue(p,'key','iv')});
     await assert.rejects(acceptQuoteTestNotification(db,{...sign(body),TradeAmt:'1'},env,now));
@@ -27,6 +27,7 @@ test('專屬報價測試付款依歸屬及驗簽一次核發課程與六個月�
     assert.equal(sql.prepare('SELECT count(*) AS n FROM coaching_credit_ledger').get().n,0);
     assert.equal((await acceptQuoteTestNotification(db,sign(body),env,now+86400000)).paid,true);
     assert.equal((await acceptQuoteTestNotification(db,sign(body),env,now+86400000)).paid,true);
+    await assert.rejects(createQuoteTestCheckout(db,{id:'a'},id,env,purchaseTermsVersion,now+1000),e=>e.status===409);
     await assert.rejects(acceptQuoteTestNotification(db,sign({...body,TradeNo:'trade2'}),env,now+86400000));
     assert.equal(sql.prepare('SELECT count(*) AS n FROM quote_test_course_entitlements').get().n,1);
     const grant=sql.prepare('SELECT quantity,created_at FROM coaching_credit_ledger').get();assert.deepEqual({...grant},{quantity:2,created_at:now});
