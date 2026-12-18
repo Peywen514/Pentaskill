@@ -9,7 +9,7 @@ test('預約保留、時段競爭、跨帳號取消與 48 小時釋放',async()=
   const sql=new DatabaseSync(':memory:');
   try{
     sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE users(id TEXT PRIMARY KEY, role TEXT, active INTEGER, email TEXT); CREATE TABLE admin_audit(id TEXT PRIMARY KEY,actor_id TEXT,action TEXT,target TEXT,detail TEXT,created_at INTEGER); INSERT INTO users VALUES ('student','student',1,'student@example.test'),('other','student',1,'other@example.test'),('teacher','instructor',1,'teacher@example.test'),('teacher2','instructor',1,'teacher2@example.test'),('admin','admin',1,'admin@example.test')");
-    for(const file of ['0009_coaching_credit_ledger.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql','0015_coaching_slots.sql'])sql.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
+    for(const file of ['0009_coaching_credit_ledger.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql','0015_coaching_slots.sql','0016_coaching_notifications.sql'])sql.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
     const db={prepare(query){return {values:[],bind(...values){this.values=values;return this},async all(){return {results:sql.prepare(query).all(...this.values)}}}},async batch(statements){sql.exec('BEGIN');try{const results=[];for(const s of statements)results.push(await s.all());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
     const grant=sql.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES(?,?,'grant',1,?,'測試',0)");
     grant.run('g1','student','order1');grant.run('g2','other','order2');
@@ -23,6 +23,7 @@ test('預約保留、時段競爭、跨帳號取消與 48 小時釋放',async()=
     await setCoachingSlot(db,admin,{...slot,startsAt:startsAt+3600000},now);
     await setCoachingSlot(db,admin,{...slot,instructorId:'teacher2'},now);
     const booking=await reserveCoaching(db,{id:'student'},input,now);
+    assert.deepEqual(sql.prepare("SELECT recipient_id FROM coaching_notifications WHERE event='reserved' ORDER BY recipient_id").all().map(r=>r.recipient_id),['admin','teacher']);
     await assert.rejects(reserveCoaching(db,{id:'student'},{...input,instructorId:'teacher2'},now),e=>e.status===409);
     assert.throws(()=>sql.prepare("INSERT INTO coaching_bookings VALUES('clash','student','teacher2',?,'測試內容','reserved',?,?)").run(startsAt,now,now),/UNIQUE constraint/);
     await assert.rejects(setCoachingSlot(db,admin,{...slot,enabled:false},now),e=>e.status===409);
@@ -33,6 +34,7 @@ test('預約保留、時段競爭、跨帳號取消與 48 小時釋放',async()=
     await assert.rejects(cancelCoaching(db,{id:'student'},booking.id,startsAt-47*3600000),e=>e.status===409);
     assert.deepEqual([(await getOwnCoachingCredits(db,{id:'student'})).available,(await getOwnCoachingCredits(db,{id:'student'})).reserved],[0,1]);
     await cancelCoaching(db,{id:'student'},booking.id,now);
+    assert.deepEqual(sql.prepare("SELECT recipient_id FROM coaching_notifications WHERE event='cancelled' ORDER BY recipient_id").all().map(r=>r.recipient_id),['admin','teacher']);
     await assert.rejects(cancelCoaching(db,{id:'student'},booking.id,now),e=>e.status===409);
     assert.deepEqual([(await getOwnCoachingCredits(db,{id:'student'})).available,(await getOwnCoachingCredits(db,{id:'student'})).reserved],[1,0]);
     await setCoachingSlot(db,admin,{...slot,enabled:false},now);

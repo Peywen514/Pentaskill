@@ -16,6 +16,31 @@ export async function listOwnCoachingBookings(db,user){
     WHERE b.user_id=? ORDER BY b.starts_at DESC,b.id DESC LIMIT 201`).bind(user.id).all();
   return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,topic:r.topic,status:r.status,instructorName:r.instructor_name})),hasMore:rows.results.length>200};
 }
+export async function listInstructorCoachingBookings(db,user){
+  const rows=await db.prepare(`SELECT b.id,b.starts_at,b.topic,b.status,s.name AS student_name FROM coaching_bookings b JOIN users s ON s.id=b.user_id
+    WHERE b.instructor_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND role='instructor' AND active=1)
+    ORDER BY b.starts_at DESC,b.id DESC LIMIT 201`).bind(user.id,user.id).all();
+  return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,topic:r.topic,status:r.status,studentName:r.student_name})),hasMore:rows.results.length>200};
+}
+export async function listCoachingNotifications(db,user){
+  const rows=await db.prepare(`SELECT n.id,n.event,n.created_at,n.read_at,b.starts_at,s.name AS student_name,i.name AS instructor_name
+    FROM coaching_notifications n JOIN users u ON u.id=n.recipient_id AND u.role=n.recipient_role AND u.active=1
+    JOIN coaching_bookings b ON b.id=n.booking_id JOIN users s ON s.id=b.user_id JOIN users i ON i.id=b.instructor_id
+    WHERE n.recipient_id=? ORDER BY n.created_at DESC,n.id DESC LIMIT 101`).bind(user.id).all();
+  return {notifications:rows.results.slice(0,100).map(r=>({id:r.id,event:r.event,createdAt:r.created_at,readAt:r.read_at,startsAt:r.starts_at,studentName:r.student_name,instructorName:r.instructor_name})),hasMore:rows.results.length>100};
+}
+export async function markCoachingNotificationRead(db,user,id,now=Date.now()){
+  if(typeof id!=='string'||id.length>300)throw new AuthError('通知不存在',404);
+  const [changed]=await db.batch([db.prepare(`UPDATE coaching_notifications SET read_at=COALESCE(read_at,?)
+    WHERE id=? AND recipient_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND role=coaching_notifications.recipient_role AND active=1) RETURNING id`).bind(now,id,user.id,user.id)]);
+  if(!changed.results.length)throw new AuthError('通知不存在',404);return {ok:true};
+}
+function notifyBooking(db,id,event,now){
+  return db.prepare(`INSERT INTO coaching_notifications(id,booking_id,recipient_id,recipient_role,event,created_at)
+    SELECT ?||':'||b.id||':'||u.id,b.id,u.id,u.role,?,? FROM coaching_bookings b JOIN users u
+    ON u.active=1 AND (u.role='admin' OR (u.role='instructor' AND u.id=b.instructor_id))
+    WHERE b.id=? AND changes()=1 ON CONFLICT(booking_id,recipient_id,event) DO NOTHING`).bind(event,event,now,id);
+}
 export async function listAdminCoachingBookings(db){
   const rows=await db.prepare(`SELECT b.id,b.starts_at,b.topic,b.status,s.name AS student_name,i.name AS instructor_name,
     EXISTS(SELECT 1 FROM coaching_credit_ledger r WHERE r.reference_id=b.id AND r.kind='refund') AS refunded
@@ -48,7 +73,8 @@ export async function reserveCoaching(db,user,input,now=Date.now()){
   try{
     const [booking]=await db.batch([
       db.prepare("INSERT INTO coaching_bookings(id,user_id,instructor_id,starts_at,topic,status,created_at,updated_at) SELECT ?,u.id,i.id,?,?,'reserved',?,? FROM users u JOIN users i ON i.id=? AND i.role='instructor' AND i.active=1 JOIN coaching_slots s ON s.instructor_id=i.id AND s.starts_at=? AND s.enabled=1 WHERE u.id=? AND u.active=1 RETURNING id").bind(id,input.startsAt,input.topic.trim(),now,now,input.instructorId,input.startsAt,user.id),
-      db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'reserve',1,id,user_id,'預約個教',? FROM coaching_bookings WHERE id=?").bind(randomUUID(),now,id)
+      db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'reserve',1,id,user_id,'預約個教',? FROM coaching_bookings WHERE id=?").bind(randomUUID(),now,id),
+      notifyBooking(db,id,'reserved',now)
     ]);
     if(!booking.results.length)throw new AuthError('帳號或講師不可預約',409);
     return {id};
@@ -63,7 +89,8 @@ export async function cancelCoaching(db,user,id,now=Date.now()){
   if(!validId(id))throw new AuthError('預約不存在',404);
   const [changed]=await db.batch([
     db.prepare("UPDATE coaching_bookings SET status='cancelled',updated_at=? WHERE id=? AND user_id=? AND status='reserved' AND starts_at>=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND active=1) RETURNING id").bind(now,id,user.id,now+48*3600000,user.id),
-    db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'release',1,id,user_id,'取消預約釋放堂數',? FROM coaching_bookings WHERE id=? AND changes()=1").bind(randomUUID(),now,id)
+    db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'release',1,id,user_id,'取消預約釋放堂數',? FROM coaching_bookings WHERE id=? AND changes()=1").bind(randomUUID(),now,id),
+    notifyBooking(db,id,'cancelled',now)
   ]);
   if(!changed.results.length)throw new AuthError('預約不存在、已取消或距離上課不足 48 小時',409);
   return {ok:true};

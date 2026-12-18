@@ -9,7 +9,7 @@ import { getCoachingQuote } from './coaching-quotes.mjs';
 import { getOwnCoachingCredits } from './coaching-credits.mjs';
 import { createQuoteTestCheckout,acceptQuoteTestNotification } from './quote-test-payment.mjs';
 import {getCloudCart,updateCloudCart} from './cloud-cart.mjs';
-import {listCoachingSlots,listOwnCoachingBookings,reserveCoaching,cancelCoaching} from './coaching-bookings.mjs';
+import {listCoachingSlots,listOwnCoachingBookings,listInstructorCoachingBookings,listCoachingNotifications,markCoachingNotificationRead,reserveCoaching,cancelCoaching} from './coaching-bookings.mjs';
 
 export const securityHeaders = {
   'X-Content-Type-Options':'nosniff',
@@ -57,6 +57,10 @@ export async function workerApi(request,store,env={}) {
       if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);
       const user=await store.requireRole(token,['student','instructor','admin']);return json(200,url.pathname.endsWith('/slots')?await listCoachingSlots(store.db):await listOwnCoachingBookings(store.db,user));
     }
+    if(request.method==='GET' && ['/api/instructor/coaching/bookings','/api/instructor/coaching/notifications'].includes(url.pathname)){
+      if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教功能尚未開放',503);
+      const user=await store.requireRole(token,['instructor']);return json(200,url.pathname.endsWith('/bookings')?await listInstructorCoachingBookings(store.db,user):await listCoachingNotifications(store.db,user));
+    }
     if(request.method==='GET' && url.pathname==='/api/coaching-credits'){
       if(env.COACHING_CREDITS_ENABLED!=='true')throw new AuthError('個教額度尚未開放',503);
       const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await getOwnCoachingCredits(store.db,user));
@@ -78,7 +82,7 @@ export async function workerApi(request,store,env={}) {
       return json(200,{orders});
     }
     if(request.method==='GET' && url.pathname==='/api/favorites'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,{favorites:await learning.favorites(user)});}
-    const actions=['/api/auth/register','/api/auth/login','/api/auth/logout','/api/admin/category','/api/admin/course','/api/admin/role','/api/learning/assessment','/api/learning/quest','/api/payments/ecpay/checkout','/api/payments/ecpay/quote-checkout','/api/favorites','/api/cart','/api/coaching/reserve','/api/coaching/cancel','/api/course-video','/api/course-video/outline','/api/course-video/duration','/api/consultation'];
+    const actions=['/api/auth/register','/api/auth/login','/api/auth/logout','/api/admin/category','/api/admin/course','/api/admin/role','/api/learning/assessment','/api/learning/quest','/api/payments/ecpay/checkout','/api/payments/ecpay/quote-checkout','/api/favorites','/api/cart','/api/coaching/reserve','/api/coaching/cancel','/api/instructor/coaching/notification-read','/api/course-video','/api/course-video/outline','/api/course-video/duration','/api/consultation'];
     if(request.method!=='POST' || !actions.includes(url.pathname)) return json(404,{error:'找不到這個服務'});
     if(request.headers.get('Origin')!==origin || request.headers.get('X-PentaSkill-Client')!=='web' || (request.headers.has('Sec-Fetch-Site')&&request.headers.get('Sec-Fetch-Site')!=='same-origin')) throw new AuthError('請從本站操作',403);
     if(!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) throw new AuthError('請使用 JSON 格式',415);
@@ -97,6 +101,7 @@ export async function workerApi(request,store,env={}) {
     if(url.pathname==='/api/favorites'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await learning.setFavorite(user,body.courseId,body.selected));}
     if(url.pathname==='/api/cart'){if(env.CLOUD_PREVIEW!=='true'||env.CLOUD_CART_ENABLED!=='true')throw new AuthError('購物車同步尚未開放',503);const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await updateCloudCart(store.db,user,body));}
     if(['/api/coaching/reserve','/api/coaching/cancel'].includes(url.pathname)){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);const user=await store.requireRole(token,['student','instructor','admin']);return json(200,url.pathname.endsWith('/reserve')?await reserveCoaching(store.db,user,body):await cancelCoaching(store.db,user,body.id));}
+    if(url.pathname==='/api/instructor/coaching/notification-read'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教功能尚未開放',503);const user=await store.requireRole(token,['instructor']);return json(200,await markCoachingNotificationRead(store.db,user,body.id));}
     if(url.pathname.startsWith('/api/admin/')){const user=await store.requireRole(token,['admin']);if(url.pathname==='/api/admin/category')return json(200,await learning.saveCategory(user,body));if(url.pathname==='/api/admin/course')return json(200,await learning.saveCourse(user,body));if(url.pathname==='/api/admin/role'){await learning.changeRole(user,body);return json(200,{ok:true});}}
     if(url.pathname.startsWith('/api/learning/')){const user=await store.requireRole(token,['student','instructor','admin']);if(url.pathname==='/api/learning/assessment')return json(200,await learning.assessment(user,body.answers));if(url.pathname==='/api/learning/quest')return json(200,await learning.quest(user,body.stage,body.answer));}
     if(url.pathname==='/api/auth/logout'){await store.logout(token);return json(200,{user:null},{'Set-Cookie':sessionCookie('',secure,true)});}

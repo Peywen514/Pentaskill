@@ -10,6 +10,7 @@ import { mountMySalary } from './my-salary.js';
 import {openCloudCart,setCloudCartItem} from './cloud-cart-sync.js';
 import {coachingCreditSummary} from './coaching-credit-display.js';
 import {mountCoachingBooking} from './coaching-booking-ui.js';
+import {mountInstructorCoaching} from './instructor-coaching-ui.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -471,7 +472,8 @@ function denied() {
   main.innerHTML = '<div class="wrap auth-wrap"><section class="panel"><h1>此頁面需要對應身分</h1><p>目前帳號沒有此專區的權限。</p><a class="button button-outline" href="#member">回到我的學習</a></section></div>';
 }
 function instructor() {
-  main.innerHTML = `<div class="wrap"><div class="page-heading"><span class="eyebrow">INSTRUCTOR WORKSPACE</span><h1>${escape(account.name)}老師，您好。</h1><p>這裡是你的講師專區。</p></div><div class="two-col"><section class="panel"><h3>我的個教預約</h3><div class="empty">尚無可顯示的預約。<br>個教預約同步與通知將於下一階段開放。</div></section><section class="panel"><h3>帳號資訊</h3><p>${escape(account.email)}</p><span class="pill">${roleLabel(account.role)}</span><p class="field-hint">後續只顯示分配給你的學員與時段。</p><button class="button button-outline" data-action="logout">登出</button></section></div></div>`;
+  main.innerHTML = `<div class="wrap"><div class="page-heading"><span class="eyebrow">INSTRUCTOR WORKSPACE</span><h1>${escape(account.name)}老師，您好。</h1><p>這裡是你的講師專區。</p></div><div class="two-col"><section class="panel" data-instructor-coaching><h3>我的個教預約</h3><div class="empty">尚無可顯示的預約。<br>個教預約同步與通知將於下一階段開放。</div></section><section class="panel"><h3>帳號資訊</h3><p>${escape(account.email)}</p><span class="pill">${roleLabel(account.role)}</span><p class="field-hint">後續只顯示分配給你的學員與時段。</p><button class="button button-outline" data-action="logout">登出</button></section></div></div>`;
+  const userId=account.id;mountInstructorCoaching($('[data-instructor-coaching]',main),request,()=>account?.id===userId);
 }
 async function route() {
   exploreObserver?.disconnect();

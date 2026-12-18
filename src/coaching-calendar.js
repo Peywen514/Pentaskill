@@ -1,0 +1,24 @@
+// Shared calendar rendering. Entries must already be filtered by the server for the current role.
+export function renderCoachingCalendar(root,entries,labelFor){
+  const parts=value=>Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(value)).filter(x=>x.type!=='literal').map(x=>[x.type,Number(x.value)]));
+  if(!root._coachingCalendar){const today=parts(Date.now());root._coachingCalendar={year:today.year,month:today.month};}
+  const state=root._coachingCalendar;state.entries=entries;state.labelFor=labelFor;
+  function draw(){
+    root.replaceChildren();
+    const nav=document.createElement('div'),previous=document.createElement('button'),next=document.createElement('button'),title=document.createElement('strong');
+    previous.type=next.type='button';previous.textContent='上個月';next.textContent='下個月';title.textContent=state.year+' 年 '+state.month+' 月';
+    const move=delta=>{const d=new Date(Date.UTC(state.year,state.month-1+delta,1));state.year=d.getUTCFullYear();state.month=d.getUTCMonth()+1;draw()};
+    previous.addEventListener('click',()=>move(-1));next.addEventListener('click',()=>move(1));nav.append(previous,' ',title,' ',next);root.append(nav);
+    const grid=document.createElement('div');grid.setAttribute('role','grid');grid.setAttribute('aria-label',title.textContent+'個教行事曆（台北時間）');grid.style.cssText='display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:12px 0';
+    for(const name of ['日','一','二','三','四','五','六']){const header=document.createElement('strong');header.textContent=name;header.setAttribute('role','columnheader');grid.append(header)}
+    const first=new Date(Date.UTC(state.year,state.month-1,1)).getUTCDay(),days=new Date(Date.UTC(state.year,state.month,0)).getUTCDate();
+    for(let index=0;index<first+days;index++){
+      const day=index-first+1,cell=document.createElement('div');cell.setAttribute('role','gridcell');cell.style.cssText='border:1px solid #ddd;border-radius:6px;min-height:48px;padding:4px;overflow-wrap:anywhere';
+      if(day>0){const number=document.createElement('strong');number.textContent=String(day);cell.append(number);
+        for(const entry of state.entries){const d=parts(entry.startsAt);if(d.year!==state.year||d.month!==state.month||d.day!==day)continue;const item=document.createElement('div');item.textContent=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(entry.startsAt))+' '+state.labelFor(entry);item.style.fontSize='0.8rem';cell.append(item)}
+      }grid.append(cell);
+    }
+    root.append(grid);
+  }
+  draw();
+}
