@@ -1,0 +1,32 @@
+import {randomUUID} from 'node:crypto';
+import {AuthError} from './auth-core.mjs';
+
+const validId=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(value);
+
+// These operations remain disabled until credit expiry and isolated acceptance are complete.
+export async function reserveCoaching(db,user,input,now=Date.now()){
+  if(!input||!validId(input.instructorId)||!Number.isSafeInteger(input.startsAt)||input.startsAt%3600000!==0||input.startsAt<now+72*3600000||input.startsAt>now+180*86400000||typeof input.topic!=='string'||input.topic.trim().length<4||input.topic.trim().length>500)throw new AuthError('預約資料不正確');
+  const id=randomUUID();
+  try{
+    const [booking]=await db.batch([
+      db.prepare("INSERT INTO coaching_bookings(id,user_id,instructor_id,starts_at,topic,status,created_at,updated_at) SELECT ?,u.id,i.id,?,?,'reserved',?,? FROM users u JOIN users i ON i.id=? AND i.role='instructor' AND i.active=1 WHERE u.id=? AND u.active=1 RETURNING id").bind(id,input.startsAt,input.topic.trim(),now,now,input.instructorId,user.id),
+      db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'reserve',1,id,user_id,'預約個教',? FROM coaching_bookings WHERE id=?").bind(randomUUID(),now,id)
+    ]);
+    if(!booking.results.length)throw new AuthError('帳號或講師不可預約',409);
+    return {id};
+  }catch(error){
+    if(error instanceof AuthError)throw error;
+    if(/insufficient available credits|UNIQUE constraint failed/i.test(String(error.message)))throw new AuthError('可用堂數不足或時段已被預約',409);
+    throw error;
+  }
+}
+
+export async function cancelCoaching(db,user,id,now=Date.now()){
+  if(!validId(id))throw new AuthError('預約不存在',404);
+  const [changed]=await db.batch([
+    db.prepare("UPDATE coaching_bookings SET status='cancelled',updated_at=? WHERE id=? AND user_id=? AND status='reserved' AND starts_at>=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND active=1) RETURNING id").bind(now,id,user.id,now+48*3600000,user.id),
+    db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'release',1,id,user_id,'取消預約釋放堂數',? FROM coaching_bookings WHERE id=? AND changes()=1").bind(randomUUID(),now,id)
+  ]);
+  if(!changed.results.length)throw new AuthError('預約不存在、已取消或距離上課不足 48 小時',409);
+  return {ok:true};
+}
