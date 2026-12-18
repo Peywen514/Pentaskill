@@ -8,6 +8,7 @@ import { mountPurchaseActions } from './purchase-actions.js';
 import { mountCoursePlayer } from './course-player.js';
 import { mountMySalary } from './my-salary.js';
 import {openCloudCart,setCloudCartItem} from './cloud-cart-sync.js';
+import {coachingCreditSummary} from './coaching-credit-display.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -366,7 +367,7 @@ async function mountCoachingCredits() {
     const data=await request('/api/coaching-credits');if(!parent.isConnected)return;
     const panel=document.createElement('section');panel.className='panel';
     const heading=document.createElement('h2');heading.textContent='我的個教堂數';
-    const summary=document.createElement('p');summary.textContent=`可預約 ${data.available} 堂 · 已使用 ${data.used} 堂 · 剩餘 ${data.remaining} 堂`;
+    const summary=document.createElement('p');summary.textContent=coachingCreditSummary(data);
     const note=document.createElement('p');note.className='muted';note.textContent='剩餘堂數包含已預約、尚未上課的堂數。';
     panel.append(heading,summary,note);
     parent.prepend(panel);
