@@ -101,10 +101,10 @@ function validateReview(actor,input){
 }
 
 // Manual confirmation is intentionally separate from attendance-provider events.
-export async function completeCoaching(db,actor,input,now=Date.now()){
+export async function completeCoaching(db,actor,input,now=Date.now(),useEndTimes=false){
   validateReview(actor,input);
   const [changed]=await db.batch([
-    db.prepare("UPDATE coaching_bookings SET status='completed',updated_at=? WHERE id=? AND status='reserved' AND starts_at<=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) RETURNING id").bind(now,input.id,now-3600000,actor.id,actor.email),
+    db.prepare(`UPDATE coaching_bookings SET status='completed',updated_at=? WHERE id=? AND status='reserved' AND ${useEndTimes?"COALESCE((SELECT ends_at FROM coaching_booking_end_times WHERE booking_id=coaching_bookings.id),starts_at+3600000)<=?":"starts_at+3600000<=?"} AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) RETURNING id`).bind(now,input.id,now,actor.id,actor.email),
     db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'consume',1,id,?,?,? FROM coaching_bookings WHERE id=? AND changes()=1").bind(randomUUID(),actor.id,input.reason.trim(),now,input.id)
   ]);
   if(!changed.results.length)throw new AuthError('預約狀態、上課時間或管理員身分不正確',409);

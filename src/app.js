@@ -1,4 +1,4 @@
-﻿import { initialCourses, stages, questions, quests } from './catalog.js';
+import { initialCourses, stages, questions, quests } from './catalog.js';
 import { assess, awardQuest, experience, pricePlan, createPreviewOrder, validateCourse, validateBooking, dateInTaipei } from './domain.js';
 import { account, authAvailable, refreshSession, signOut, request, homeFor, roleLabel, updateAccountNav, mountAuth } from './auth.js';
 import { mountCloudAdmin } from './cloud-admin.js';
@@ -10,6 +10,7 @@ import { mountMySalary } from './my-salary.js';
 import {openCloudCart,setCloudCartItem} from './cloud-cart-sync.js';
 import {coachingCreditSummary} from './coaching-credit-display.js';
 import {mountCoachingBooking} from './coaching-booking-ui.js';
+import {mountCoachingRequests} from './coaching-request-ui.js';
 import {mountInstructorCoaching} from './instructor-coaching-ui.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -392,10 +393,8 @@ async function mountPaymentOrders() {
   }catch{}
 }
 function coaching() {
-  const min = dateInTaipei(new Date(Date.now() + 73 * 3600 * 1000));
-  main.innerHTML = `<div class="wrap"><div class="page-heading"><span class="eyebrow">YOUR NEXT BREAKTHROUGH, TOGETHER</span><h1>帶著問題來，<br>帶著下一步回去。</h1><p>1 對 1 個教，透過 Zoom 和業師專注討論你的作品與卡關。影音由外部平台承載，精五門負責課程、堂數與預約管理。</p></div><div class="two-col"><div class="panel"><span class="section-kicker">HOW IT WORKS</span><h3>把時間留給真正的練習。</h3><ul><li>選購含個教的方案，付款確認後取得堂數。</li><li>選擇業師時段，附上主題與希望獲得的協助。</li><li>預約確認後，在私人預約頁取得 Zoom 連結。</li><li>準時加入，每堂 60 分鐘，聚焦解決一個問題。</li></ul><p class="note">暫定規則：提前 72 小時預約；課前 48 小時可改期或取消並歸還堂數。正式規則將於營運驗收確認。會議使用等候室與密碼，連結不公開展示。</p><button class="text-link" data-action="quote">先規劃我的個教方案 →</button></div><div class="panel"><span class="section-kicker">TRY THE BOOKING FLOW</span><h3>試排一堂，看看流程。</h3><form id="booking-form" class="form-grid"><label class="field">業師<select name="instructor"><option value="mentor-ai">AI 實作業師 · 示範排班</option></select></label><div class="form-row"><label class="field">日期<input name="date" type="date" min="${min}" value="${min}" required></label><label class="field">時段（台北時間）<select name="slot"><option value="14:00">14:00–15:00</option><option value="16:00">16:00–17:00</option><option value="19:00">19:00–20:00</option></select></label></div><label class="field">這次想一起解決什麼？<textarea name="topic" minlength="4" maxlength="500" required placeholder="例如：想請老師檢視我的自動化流程，看看錯誤處理可以怎麼改善。"></textarea></label><p class="note warn">這是預約流程體驗，不會保留真實時段、不會扣堂數，也不會寄信或建立 Zoom 會議。</p><button class="button" type="submit">保存體驗預約草稿 ↗</button><p id="booking-error" class="error-text" role="alert"></p></form></div></div><section class="panel" style="margin-bottom:40px"><h3>我的體驗預約</h3><div id="booking-list">${bookingList()}</div></section></div>`;
-  $('#booking-form').addEventListener('submit', e => { e.preventDefault(); const f = new FormData(e.target); try { const booking = validateBooking({ date: f.get('date'), slot: f.get('slot'), topic: f.get('topic'), existing: state.bookings }); state.bookings.push({ ...booking, id: crypto.randomUUID() }); save(); $('#booking-list').innerHTML = bookingList(); $('#booking-error').textContent = ''; toast('體驗預約草稿已保存，尚未預約真實時段。'); } catch (err) { $('#booking-error').textContent = err.message; } });
-  if(account){const userId=account.id;mountCoachingBooking($('.wrap',main),request,()=>account?.id===userId)}
+  main.innerHTML = `<div class="wrap"><div class="page-heading"><span class="eyebrow">YOUR NEXT BREAKTHROUGH, TOGETHER</span><h1>帶著問題來，<br>帶著下一步回去。</h1><p>提供方便上課的日期與時段，我們會安排講師並與您確認實際時間。</p></div><section class="panel"><h3>個教安排流程</h3><ul><li>選購含個教的方案，付款確認後取得堂數。</li><li>提供您方便上課的日期及時段。</li><li>我們聯絡講師，確認實際時間後回覆您。</li></ul><button class="text-link" data-action="quote">先規劃我的個教方案 →</button></section>${account?'':'<p class="note">請先登入，再提供可上課時間。 <a href="#login">前往登入</a></p>'}<section class="panel"><h3>先前的體驗預約草稿</h3><div id="booking-list">${bookingList()}</div></section></div>`;
+  if(account){const userId=account.id;mountCoachingRequests($('.wrap',main),request,()=>account?.id===userId)}
 }
 function bookingList() { return state.bookings.length ? state.bookings.map(b => `<div class="booking-item"><strong>${escape(b.date)} · ${escape(b.slot)}（Asia/Taipei）</strong>${escape(b.topic)}<br><small>草稿 · 未確認 · Zoom 連結於正式預約確認後提供</small><br><button class="text-link" data-action="remove-booking" data-id="${escape(b.id)}">移除此草稿</button></div>`).join('') : '<div class="empty">還沒有預約草稿。先試試上方的預約流程吧。</div>'; }
 

@@ -15,7 +15,7 @@ export function renderCoachingCalendar(root,entries,labelFor){
     for(let index=0;index<first+days;index++){
       const day=index-first+1,cell=document.createElement('div');cell.setAttribute('role','gridcell');cell.style.cssText='border:1px solid #ddd;border-radius:6px;min-height:48px;padding:4px;overflow-wrap:anywhere';
       if(day>0){const number=document.createElement('strong');number.textContent=String(day);cell.append(number);
-        for(const entry of state.entries){const d=parts(entry.startsAt);if(d.year!==state.year||d.month!==state.month||d.day!==day)continue;const item=document.createElement('div');item.textContent=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(entry.startsAt))+' '+state.labelFor(entry);item.style.fontSize='0.8rem';cell.append(item)}
+        for(const entry of state.entries){const d=parts(entry.startsAt);if(d.year!==state.year||d.month!==state.month||d.day!==day)continue;const item=document.createElement('div');const clock=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(entry.startsAt));item.textContent=clock+' '+state.labelFor(entry);item.style.fontSize='0.8rem';if(entry.calendarColors){const hour=Number(clock.slice(0,2));item.style.cssText+=';color:white;border-radius:4px;padding:3px;background:'+(hour<12?'#a52b34':hour<18?'#245da4':'#a85a00')}cell.append(item)}
       }grid.append(cell);
     }
     root.append(grid);
