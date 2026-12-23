@@ -29,6 +29,17 @@ if(coachingPreview){
   sqlite.prepare("INSERT INTO coaching_credit_lots(grant_id,expires_at) VALUES('preview-grant',?)").run(coachingExpiry(now));
   const slot=sqlite.prepare('INSERT INTO coaching_slots VALUES(?,?,1,?,?)'),first=Math.ceil((now+96*3600000)/3600000)*3600000;
   slot.run(teacher.id,first,'preview-admin',now);slot.run(teacher.id,first+3600000,'preview-admin',now);
+  if(process.argv[5]==='course-demo'){
+    const day=new Date(now+8*3600000+5*86400000).toISOString().slice(0,10),expires=coachingExpiry(now);
+    sqlite.prepare("UPDATE courses SET data=json_set(data,'$.instructorUserId',?) WHERE id='ai-starter'").run(teacher.id);
+    sqlite.prepare("INSERT INTO coaching_quotes VALUES('synthetic-quote',?,'ai-starter','合成錄播課程','合成測試',100,1,?,'preview-admin',?,NULL)").run(student.id,now+86400000,now);
+    sqlite.prepare("INSERT INTO quote_test_orders VALUES('synthetic-order','synthetic-quote',?,'ai-starter','合成錄播課程',1,100,'synthetic',?,'paid',?,'synthetic-trade')").run(student.id,now,now);
+    sqlite.prepare("INSERT INTO quote_test_course_entitlements VALUES('synthetic-order',?,'ai-starter',?,NULL)").run(student.id,now);
+    sqlite.prepare("INSERT INTO coaching_credit_ledger VALUES('synthetic-course-grant',?,'grant',1,'synthetic-order',NULL,'合成範例',?)").run(student.id,now);
+    sqlite.prepare("INSERT INTO coaching_credit_lots VALUES('synthetic-course-grant',?)").run(expires);
+    sqlite.prepare("INSERT INTO coaching_requests VALUES('synthetic-course-request',?,'','pending',NULL,?,?)").run(student.id,now,now);
+    sqlite.prepare("INSERT INTO coaching_request_preferences VALUES('synthetic-course-request',?,'afternoon')").run(day);
+  }
   console.log('Synthetic coaching preview: student@example.test or teacher@example.test / synthetic-only-123 (memory only).');
 }
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.jpeg':'image/jpeg'};

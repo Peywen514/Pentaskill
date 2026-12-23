@@ -17,7 +17,7 @@ test('管理員時間下限依台北時間更新，結束須晚於開始且送�
   runInNewContext(coachingRequestAdminJs,{document,fetch,Date:Clock,Intl,Option:class {constructor(label,value){this.textContent=label;this.value=value}},setInterval:()=>1,clearInterval(){},Event:class {}});
   await new Promise(resolve=>setImmediate(resolve));
   const [start,end]=inputs;assert.equal(start.min,'2027-01-01T00:00');assert.equal(end.min,start.min);
-  const pending=root.children[1],row=pending.children[0],teacher=row.children[1].children[0],stage=row.children[2],confirm=row.children.at(-1);teacher.value='t';assert.equal(start.disabled,false);stage.value='in_progress';stage.events.change();assert.equal(start.disabled,true);assert.equal(end.disabled,true);assert.equal(confirm.disabled,true);stage.value='agreed';stage.events.change();assert.equal(start.disabled,false);
+  const pending=root.children[1],row=pending.children[0],teacher=row.children[3].children[0],stage=row.children[4],confirm=row.children.at(-1);teacher.value='t';assert.equal(start.disabled,false);stage.value='in_progress';stage.events.change();assert.equal(start.disabled,true);assert.equal(end.disabled,true);assert.equal(confirm.disabled,true);stage.value='agreed';stage.events.change();assert.equal(start.disabled,false);
   start.value='2027-01-01T01:00';start.events.change();assert.equal(end.min,'2027-01-01T01:01');
   now=Date.parse('2026-12-31T17:00:30Z');start.events.focus();assert.equal(start.min,'2027-01-01T01:01');
   end.value='2027-01-01T02:00';

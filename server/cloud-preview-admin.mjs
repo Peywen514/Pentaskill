@@ -12,6 +12,7 @@ import {renderCoachingCalendar} from '../src/coaching-calendar.js';
 import {listCoachingEmailStatus} from './coaching-email.mjs';
 import {listCoachingRequests,assignCoachingRequest,confirmCoachingRequest} from './coaching-requests.mjs';
 import {coachingRequestAdminJs} from './coaching-request-admin-ui.mjs';
+import {listRequestCourseSources} from './coaching-course-sources.mjs';
 
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"};
 const json=(status,body)=>new Response(JSON.stringify(body),{status,headers:{...headers,'Content-Type':'application/json; charset=utf-8'}});
@@ -58,6 +59,7 @@ export async function previewAdmin(request,env,ctx){
       if(url.pathname==='/api/finance')return json(200,await adminFinance(db,url.searchParams.get('month')));
       if(url.pathname==='/api/coaching/bookings'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);return json(200,await listAdminCoachingBookings(db));}
       if(url.pathname==='/api/coaching/requests'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);return json(200,await listCoachingRequests(db));}
+      if(url.pathname==='/api/coaching/request-course-sources'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);return json(200,await listRequestCourseSources(db,url.searchParams.get('id')));}
       if(url.pathname==='/api/coaching/slots'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);return json(200,await listAdminCoachingSlots(db));}
       if(url.pathname==='/api/coaching/notifications'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);return json(200,await listCoachingNotifications(db,actor));}
       if(url.pathname==='/api/coaching/email-status'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);return json(200,await listCoachingEmailStatus(db,env.COACHING_EMAIL_ENABLED==='true'&&typeof env.EMAIL?.send==='function'));}
