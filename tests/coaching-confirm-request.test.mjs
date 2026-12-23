@@ -16,11 +16,12 @@ test('確認需求原子保留堂數，衝突及堂數不足時不產生預約',
     sql.exec("INSERT INTO coaching_credit_ledger VALUES('grant','s','grant',1,'order',NULL,'合成',0),('earlier','s','grant',1,'order-earlier',NULL,'合成',0); INSERT INTO coaching_credit_lots VALUES('grant',2000000000000),('earlier',1900000000000); INSERT INTO coaching_requests VALUES('r1','s','','pending',NULL,1,1),('r2','s2','','pending',NULL,1,1); INSERT INTO coaching_request_assignment VALUES('r1','t','in_progress','a',1),('r2','t','in_progress','a',1)");
     sql.exec(readFileSync(new URL('../migrations/0020_coaching_assignment_confirmed.sql',import.meta.url),'utf8'));
     sql.exec(readFileSync(new URL('../migrations/0021_coaching_explicit_credit_lot.sql',import.meta.url),'utf8'));
+    sql.exec(readFileSync(new URL('../migrations/0026_coaching_assignment_revision.sql',import.meta.url),'utf8'));
     assert.equal(sql.prepare("SELECT stage FROM coaching_request_assignment WHERE request_id='r1'").get().stage,'in_progress');
     await assert.rejects(confirmCoachingRequest(db,actor,{id:'r1',instructorId:'t',grantId:'grant',startsAt:start,endsAt:start+7200000},now),e=>e.status===409);
-    await assert.rejects(assignCoachingRequest(db,actor,{id:'r1',instructorId:null,stage:'agreed'},now));
-    await assignCoachingRequest(db,actor,{id:'r1',instructorId:'t',stage:'agreed'},now);
-    await assignCoachingRequest(db,actor,{id:'r2',instructorId:'t',stage:'agreed'},now);
+    await assert.rejects(assignCoachingRequest(db,actor,{id:'r1',instructorId:null,stage:'agreed',expectedRevision:'r1'},now));
+    await assignCoachingRequest(db,actor,{id:'r1',instructorId:'t',stage:'agreed',expectedRevision:'r1'},now);
+    await assignCoachingRequest(db,actor,{id:'r2',instructorId:'t',stage:'agreed',expectedRevision:'r2'},now);
     sql.exec("UPDATE coaching_request_assignment SET instructor_id='t2' WHERE request_id='r1'");
     await assert.rejects(confirmCoachingRequest(db,actor,{id:'r1',instructorId:'t',grantId:'grant',startsAt:start,endsAt:start+7200000},now),e=>e.status===409);
     assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_bookings').get().n,0);
@@ -32,7 +33,7 @@ test('確認需求原子保留堂數，衝突及堂數不足時不產生預約',
     assert.equal(sql.prepare("SELECT status FROM coaching_requests WHERE id='r1'").get().status,'confirmed');
     assert.equal(sql.prepare("SELECT ends_at FROM coaching_booking_end_times WHERE booking_id=?").get(b.id).ends_at,start+7200000);
     assert.equal(sql.prepare("SELECT COUNT(*) n FROM coaching_credit_ledger WHERE kind='reserve'").get().n,1);
-    sql.exec("INSERT INTO coaching_requests VALUES('r3','s','','pending',NULL,1,1); INSERT INTO coaching_request_assignment VALUES('r3','t','agreed','a',1)");
+    sql.exec("INSERT INTO coaching_requests VALUES('r3','s','','pending',NULL,1,1); INSERT INTO coaching_request_assignment(request_id,instructor_id,stage,updated_by,updated_at,revision) VALUES('r3','t','agreed','a',1,'rev3')");
     await assert.rejects(confirmCoachingRequest(db,actor,{id:'r3',instructorId:'t',grantId:'grant',startsAt:start+10800000,endsAt:start+14400000},now),e=>e.status===409);
     assert.equal(sql.prepare("SELECT status FROM coaching_requests WHERE id='r3'").get().status,'pending');
     assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_bookings').get().n,1);
