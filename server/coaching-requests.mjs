@@ -2,20 +2,27 @@ import {randomUUID} from 'node:crypto';
 import {AuthError} from './auth-core.mjs';
 
 const periods=new Set(['morning','afternoon','evening']);
-function validate(input,now){
+function validate(input,now,enforceFuture=true){
   if((input?.topic!=null&&typeof input.topic!=='string')||(input?.topic??'').trim().length>500||!Array.isArray(input?.preferences)||input.preferences.length<1||input.preferences.length>60)throw new AuthError('請選擇可上課日期與時段，討論內容最多 500 字');
   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(now),earliest=new Date(Date.parse(today+'T00:00:00Z')+2*86400000).toISOString().slice(0,10),seen=new Set();
   for(const p of input.preferences){
     if(!p||typeof p.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(p.day)||!periods.has(p.period))throw new AuthError('日期或時段不正確');
-    const d=new Date(p.day+'T00:00:00Z');if(!Number.isFinite(d.valueOf())||d.toISOString().slice(0,10)!==p.day||p.day<earliest)throw new AuthError('請選擇後天起的日期及時段');
+    const d=new Date(p.day+'T00:00:00Z');if(!Number.isFinite(d.valueOf())||d.toISOString().slice(0,10)!==p.day||(enforceFuture&&p.day<earliest))throw new AuthError('請選擇後天起的日期及時段');
     const key=p.day+':'+p.period;if(seen.has(key))throw new AuthError('日期與時段不可重複');seen.add(key);
   }
 }
 export async function createCoachingRequest(db,user,input,now=Date.now()){
+  if(typeof input?.clientRequestId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.clientRequestId))throw new AuthError('頁面已更新，請重新整理後再送出');
+  validate(input,now,false);
+  const payload=JSON.stringify({topic:(input.topic??'').trim(),preferences:input.preferences.map(p=>({day:p.day,period:p.period})).sort((a,b)=>a.day.localeCompare(b.day)||a.period.localeCompare(b.period))});
+  const existing=()=>db.prepare("SELECT k.request_id,k.payload FROM coaching_request_idempotency k JOIN users u ON u.id=k.user_id AND u.active=1 WHERE k.user_id=? AND k.client_key=?").bind(user.id,input.clientRequestId).first();
+  const prior=await existing();if(prior){if(prior.payload!==payload)throw new AuthError('這筆送出紀錄的內容已不同，請重新整理後確認',409);return {id:prior.request_id}}
   validate(input,now);const id=randomUUID();
   const statements=[db.prepare("INSERT INTO coaching_requests(id,user_id,topic,status,created_at,updated_at) SELECT ?,id,?,'pending',?,? FROM users WHERE id=? AND active=1").bind(id,(input.topic??'').trim(),now,now,user.id)];
   for(const p of input.preferences)statements.push(db.prepare('INSERT INTO coaching_request_preferences(request_id,day,period) VALUES(?,?,?)').bind(id,p.day,p.period));
-  await db.batch(statements);return {id};
+  statements.push(db.prepare('INSERT INTO coaching_request_idempotency(user_id,client_key,request_id,payload,created_at) VALUES(?,?,?,?,?)').bind(user.id,input.clientRequestId,id,payload,now));
+  try{await db.batch(statements)}catch(error){let recovered;try{recovered=await existing()}catch{throw error}if(!recovered)throw error;if(recovered.payload!==payload)throw new AuthError('這筆送出紀錄的內容已不同，請重新整理後確認',409);return {id:recovered.request_id}}
+  return {id};
 }
 export async function listCoachingRequests(db,userId){
   const rows=await db.prepare(`SELECT r.id,r.user_id,r.topic,r.status,r.booking_id,r.created_at,u.name AS student_name,p.day,p.period,a.stage,a.revision AS assignment_revision,COALESCE(b.instructor_id,a.instructor_id) AS instructor_id,i.name AS instructor_name,b.starts_at,b.status AS booking_status,e.ends_at FROM coaching_requests r JOIN users u ON u.id=r.user_id JOIN coaching_request_preferences p ON p.request_id=r.id LEFT JOIN coaching_request_assignment a ON a.request_id=r.id LEFT JOIN coaching_bookings b ON b.id=r.booking_id LEFT JOIN users i ON i.id=COALESCE(b.instructor_id,a.instructor_id) LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id WHERE (? IS NULL OR r.user_id=?) ORDER BY r.created_at DESC,r.id,p.day,p.period LIMIT 3000`).bind(userId??null,userId??null).all();

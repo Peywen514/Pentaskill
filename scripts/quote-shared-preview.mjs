@@ -28,6 +28,7 @@ sqlite.exec(readFileSync(new URL('../migrations/0023_instructor_change_times.sql
 sqlite.exec(readFileSync(new URL('../migrations/0024_instructor_change_email_outbox.sql',import.meta.url),'utf8'));
 sqlite.exec(readFileSync(new URL('../migrations/0025_instructor_change_notice_read.sql',import.meta.url),'utf8'));
 sqlite.exec(readFileSync(new URL('../migrations/0026_coaching_assignment_revision.sql',import.meta.url),'utf8'));
+sqlite.exec(readFileSync(new URL('../migrations/0027_coaching_request_idempotency.sql',import.meta.url),'utf8'));
 if(coachingPreview){siteEnv.COACHING_INSTRUCTOR_CHANGE_ENABLED='true';adminEnv.COACHING_INSTRUCTOR_CHANGE_ENABLED='true'}
 if(coachingPreview){siteEnv.COACHING_REQUESTS_ENABLED='true';adminEnv.COACHING_REQUESTS_ENABLED='true'}
 if(coachingPreview){

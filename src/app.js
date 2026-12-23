@@ -394,7 +394,7 @@ async function mountPaymentOrders() {
 }
 function coaching() {
   main.innerHTML = `<div class="wrap"><div class="page-heading"><span class="eyebrow">YOUR NEXT BREAKTHROUGH, TOGETHER</span><h1>帶著問題來，<br>帶著下一步回去。</h1><p>提供方便上課的日期與時段，我們會安排講師並與您確認實際時間。</p></div><section class="panel"><h3>個教安排流程</h3><ul><li>選購含個教的方案，付款確認後取得堂數。</li><li>提供您方便上課的日期及時段。</li><li>我們聯絡講師，確認實際時間後回覆您。</li></ul><button class="text-link" data-action="quote">先規劃我的個教方案 →</button></section>${account?'':'<p class="note">請先登入，再提供可上課時間。 <a href="#login">前往登入</a></p>'}<section class="panel"><h3>先前的體驗預約草稿</h3><div id="booking-list">${bookingList()}</div></section></div>`;
-  if(account){const userId=account.id;mountCoachingRequests($('.wrap',main),request,()=>account?.id===userId)}
+  if(account){const userId=account.id;mountCoachingRequests($('.wrap',main),request,()=>account?.id===userId,userId)}
 }
 function bookingList() { return state.bookings.length ? state.bookings.map(b => `<div class="booking-item"><strong>${escape(b.date)} · ${escape(b.slot)}（Asia/Taipei）</strong>${escape(b.topic)}<br><small>草稿 · 未確認 · Zoom 連結於正式預約確認後提供</small><br><button class="text-link" data-action="remove-booking" data-id="${escape(b.id)}">移除此草稿</button></div>`).join('') : '<div class="empty">還沒有預約草稿。先試試上方的預約流程吧。</div>'; }
 
