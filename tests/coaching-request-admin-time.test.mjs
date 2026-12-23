@@ -13,13 +13,13 @@ test('管理員時間下限依台北時間更新，結束須晚於開始且送�
   }
   const root=new Node('root'),inputs=[];
   const document={querySelector:()=>root,createElement(tag){const n=new Node(tag);if(tag==='input')inputs.push(n);return n},dispatchEvent(){}};
-  const fetch=async(path,options)=>{if(options?.method==='POST')posts++;return {ok:true,json:async()=>path.includes('people')?{people:[{id:'t',name:'講師',role:'instructor',active:true}]}:{requests:[{id:'r',studentName:'合成學員',preferences:[],status:'pending',instructorId:'t',stage:'in_progress'}]}}};
+  const fetch=async(path,options)=>{if(options?.method==='POST')posts++;return {ok:true,json:async()=>path.includes('people')?{people:[{id:'t',name:'講師',role:'instructor',active:true}]}:{requests:[{id:'r',studentName:'合成學員',preferences:[],status:'pending',instructorId:'t',stage:'agreed'}]}}};
   runInNewContext(coachingRequestAdminJs,{document,fetch,Date:Clock,Intl,Option:class {constructor(label,value){this.textContent=label;this.value=value}},setInterval:()=>1,clearInterval(){},Event:class {}});
   await new Promise(resolve=>setImmediate(resolve));
   const [start,end]=inputs;assert.equal(start.min,'2027-01-01T00:00');assert.equal(end.min,start.min);
+  const pending=root.children[1],row=pending.children[0],teacher=row.children[1].children[0],stage=row.children[2],confirm=row.children.at(-1);teacher.value='t';assert.equal(start.disabled,false);stage.value='in_progress';stage.events.change();assert.equal(start.disabled,true);assert.equal(end.disabled,true);assert.equal(confirm.disabled,true);stage.value='agreed';stage.events.change();assert.equal(start.disabled,false);
   start.value='2027-01-01T01:00';start.events.change();assert.equal(end.min,'2027-01-01T01:01');
   now=Date.parse('2026-12-31T17:00:30Z');start.events.focus();assert.equal(start.min,'2027-01-01T01:01');
   end.value='2027-01-01T02:00';
-  const pending=root.children[1],row=pending.children[0],teacher=row.children[1].children[0],confirm=row.children.at(-1);teacher.value='t';
   await confirm.onclick();assert.equal(posts,0);assert.match(root.children.at(-1).textContent,/尚未發生/);
 });

@@ -22,7 +22,7 @@ export async function listCoachingRequests(db,userId){
   const entries=new Map();for(const r of rows.results){if(!entries.has(r.id))entries.set(r.id,{id:r.id,studentName:r.student_name,topic:r.topic,status:r.status,stage:r.stage??'unconfirmed',instructorId:r.instructor_id,instructorName:r.instructor_name,bookingId:r.booking_id,bookingStatus:r.booking_status,startsAt:r.starts_at,endsAt:r.ends_at,createdAt:r.created_at,preferences:[]});entries.get(r.id).preferences.push({day:r.day,period:r.period});}return {requests:[...entries.values()]};
 }
 export async function assignCoachingRequest(db,actor,input,now=Date.now()){
-  if(!/^[a-zA-Z0-9_-]{1,80}$/.test(input?.id??'')||!['unconfirmed','in_progress'].includes(input.stage)||!(input.instructorId===null||/^[a-zA-Z0-9_-]{1,80}$/.test(input.instructorId??'')))throw new AuthError('安排資料不正確');
+  if(!/^[a-zA-Z0-9_-]{1,80}$/.test(input?.id??'')||!['unconfirmed','in_progress','agreed'].includes(input.stage)||!(input.instructorId===null||/^[a-zA-Z0-9_-]{1,80}$/.test(input.instructorId??''))||(input.stage==='agreed'&&!input.instructorId))throw new AuthError('請選擇講師並填寫正確的安排狀態');
   const [result]=await db.batch([db.prepare(`INSERT INTO coaching_request_assignment(request_id,instructor_id,stage,updated_by,updated_at)
     SELECT r.id,?,?,?,? FROM coaching_requests r WHERE r.id=? AND r.status='pending'
     AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1)
@@ -41,7 +41,7 @@ export async function confirmCoachingRequest(db,actor,input,now=Date.now()){
         FROM coaching_requests r JOIN coaching_request_assignment a ON a.request_id=r.id
         JOIN users i ON i.id=a.instructor_id AND i.role='instructor' AND i.active=1
         JOIN users s ON s.id=r.user_id AND s.active=1
-        WHERE r.id=? AND r.status='pending' AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1)
+        WHERE r.id=? AND r.status='pending' AND a.stage='agreed' AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1)
         AND NOT EXISTS(SELECT 1 FROM coaching_bookings b LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id
           WHERE b.status='reserved' AND (b.instructor_id=i.id OR b.user_id=r.user_id) AND b.starts_at<? AND COALESCE(e.ends_at,b.starts_at+3600000)>?) RETURNING id`).bind(bookingId,input.startsAt,now,now,input.id,actor.id,actor.email,input.endsAt,input.startsAt),
       db.prepare('INSERT INTO coaching_booking_end_times(booking_id,ends_at) SELECT id,? FROM coaching_bookings WHERE id=?').bind(input.endsAt,bookingId),
