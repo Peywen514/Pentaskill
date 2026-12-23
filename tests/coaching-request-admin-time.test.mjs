@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {runInNewContext} from 'node:vm';
+import {coachingRequestAdminJs} from '../server/coaching-request-admin-ui.mjs';
+
+test('管理員時間下限依台北時間更新，結束須晚於開始且送出時再次檢查',async()=>{
+  let now=Date.parse('2026-12-31T15:59:30Z'),posts=0;
+  class Clock extends Date {static now(){return now}}
+  class Node {
+    constructor(tag){this.tag=tag;this.children=[];this.style={};this.events={};this.value='';this.textContent='';this.isConnected=true}
+    append(...items){this.children.push(...items)} replaceChildren(){this.children=[]} add(option){if(!this.children.length)this.value=option.value;this.children.push(option)}
+    setAttribute(){} addEventListener(name,fn){this.events[name]=fn} checkValidity(){return !!this.value&&this.value>=this.min}
+  }
+  const root=new Node('root'),inputs=[];
+  const document={querySelector:()=>root,createElement(tag){const n=new Node(tag);if(tag==='input')inputs.push(n);return n},dispatchEvent(){}};
+  const fetch=async(path,options)=>{if(options?.method==='POST')posts++;return {ok:true,json:async()=>path.includes('people')?{people:[{id:'t',name:'講師',role:'instructor',active:true}]}:{requests:[{id:'r',studentName:'合成學員',preferences:[],status:'pending',instructorId:'t',stage:'in_progress'}]}}};
+  runInNewContext(coachingRequestAdminJs,{document,fetch,Date:Clock,Intl,Option:class {constructor(label,value){this.textContent=label;this.value=value}},setInterval:()=>1,clearInterval(){},Event:class {}});
+  await new Promise(resolve=>setImmediate(resolve));
+  const [start,end]=inputs;assert.equal(start.min,'2027-01-01T00:00');assert.equal(end.min,start.min);
+  start.value='2027-01-01T01:00';start.events.change();assert.equal(end.min,'2027-01-01T01:01');
+  now=Date.parse('2026-12-31T17:00:30Z');start.events.focus();assert.equal(start.min,'2027-01-01T01:01');
+  end.value='2027-01-01T02:00';
+  const pending=root.children[1],row=pending.children[0],teacher=row.children[1].children[0],confirm=row.children.at(-1);teacher.value='t';
+  await confirm.onclick();assert.equal(posts,0);assert.match(root.children.at(-1).textContent,/尚未發生/);
+});
