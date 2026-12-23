@@ -12,7 +12,7 @@ test('管理員時間下限依台北時間更新，結束須晚於開始且送�
     setAttribute(){} addEventListener(name,fn){this.events[name]=fn} checkValidity(){return !!this.value&&this.value>=this.min}
   }
   const root=new Node('root'),inputs=[];
-  const document={querySelector:()=>root,createElement(tag){const n=new Node(tag);if(tag==='input')inputs.push(n);return n},dispatchEvent(){}};
+  const events={};const document={querySelector:()=>root,createElement(tag){const n=new Node(tag);if(tag==='input')inputs.push(n);return n},addEventListener(name,fn){events[name]=fn},dispatchEvent(){}};
   const fetch=async(path,options)=>{if(options?.method==='POST')posts++;return {ok:true,json:async()=>path.includes('people')?{people:[{id:'t',name:'講師',role:'instructor',active:true}]}:{requests:[{id:'r',studentName:'合成學員',preferences:[],status:'pending',instructorId:'t',stage:'agreed'}]}}};
   runInNewContext(coachingRequestAdminJs,{document,fetch,Date:Clock,Intl,Option:class {constructor(label,value){this.textContent=label;this.value=value}},setInterval:()=>1,clearInterval(){},Event:class {}});
   await new Promise(resolve=>setImmediate(resolve));
@@ -21,5 +21,7 @@ test('管理員時間下限依台北時間更新，結束須晚於開始且送�
   start.value='2027-01-01T01:00';start.events.change();assert.equal(end.min,'2027-01-01T01:01');
   now=Date.parse('2026-12-31T17:00:30Z');start.events.focus();assert.equal(start.min,'2027-01-01T01:01');
   end.value='2027-01-01T02:00';
+  events['coaching-requests-updated']({detail:{requests:[{id:'r',studentName:'合成學員',preferences:[],status:'pending',instructorId:'t',stage:'agreed'},{id:'cancelled',studentName:'合成學員',preferences:[],status:'confirmed',bookingStatus:'cancelled',instructorName:'講師',startsAt:Date.parse('2027-01-02T10:00:00+08:00'),endsAt:Date.parse('2027-01-02T11:00:00+08:00')}]}});
+  assert.equal(pending.children[0],row);assert.equal(start.value,'2027-01-01T01:00');assert.match(root.children[3].children[0].children[1].textContent,/已取消/);
   await confirm.onclick();assert.equal(posts,0);assert.match(root.children.at(-1).textContent,/尚未發生/);
 });
