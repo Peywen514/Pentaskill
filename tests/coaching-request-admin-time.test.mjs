@@ -48,3 +48,20 @@ test('確認課程並更新備查時保留其他意願草稿，舊更新不會�
   assert.equal(pending.children.length,1);assert.equal(pending.children[0],two);assert.equal(twoStage.value,'in_progress');assert.equal(twoStart.value,'2099-01-02T14:00');assert.match(root.children[4].children[0].children[0].textContent,/第一位/);assert.match(root.children[5].textContent,/預約已建立/);
   events['coaching-requests-updated']({detail:{requests:[first,second]}});assert.equal(pending.children.length,1);assert.equal(pending.children[0],two);assert.equal(twoStart.value,'2099-01-02T14:00');
 });
+
+test('只重新核對異動的意願，保留時間及其他列，讀取失敗可重試',async()=>{
+  class Node {
+    constructor(){this.children=[];this.style={};this.events={};this.value='';this.textContent='';this.isConnected=true}
+    append(...items){for(const item of items)if(typeof item==='object')item.parent=this;this.children.push(...items)} replaceChildren(){this.children=[]} remove(){if(this.parent)this.parent.children=this.parent.children.filter(child=>child!==this)} add(option){if(!this.children.length)this.value=option.value;this.children.push(option)}
+    setAttribute(){} addEventListener(name,fn){this.events[name]=fn} checkValidity(){return !!this.value&&this.value>=this.min}
+  }
+  const root=new Node(),events={},document={querySelector:()=>root,createElement:()=>new Node(),addEventListener(name,fn){events[name]=fn},dispatchEvent(){}};
+  const first={id:'one',studentName:'學員一',preferences:[],status:'pending',instructorId:'t',stage:'agreed',assignmentRevision:'v1'},second={id:'two',studentName:'學員二',preferences:[],status:'pending',instructorId:'t',stage:'agreed',assignmentRevision:'v2'};
+  let current=[first,second],fail=false,sent;const fetch=async(path,options)=>{if(path.includes('people'))return {ok:true,json:async()=>({people:[{id:'t',name:'講師一',role:'instructor',active:true},{id:'t2',name:'講師二',role:'instructor',active:true}]})};if(options?.method){sent=JSON.parse(options.body);return {ok:true,json:async()=>({revision:'v4'})}}if(fail)throw Error('合成讀取失敗');return {ok:true,json:async()=>({requests:current})}};
+  runInNewContext(coachingRequestAdminJs,{document,fetch,Date,Intl,Option:class {constructor(label,value){this.value=value}},setInterval:()=>1,clearInterval(){},Event:class {}});await new Promise(resolve=>setImmediate(resolve));
+  const pending=root.children[1],one=pending.children[0],two=pending.children[1],reload=one.children.at(-4),notice=one.children.at(-1),teacher=one.children[1].children[0],stage=one.children[2],start=one.children[6].children[0],other=two.children[6].children[0];start.value='2099-01-01T14:00';other.value='2099-01-02T14:00';
+  current=[{...first,instructorId:'t2',stage:'in_progress',assignmentRevision:'v3'},second];events['coaching-requests-updated']({detail:{requests:current}});assert.equal(reload.hidden,false);assert.match(notice.textContent,/保留已填時間/);
+  fail=true;await reload.onclick();assert.match(one.children.at(-2).textContent,/讀取失敗/);assert.equal(start.value,'2099-01-01T14:00');assert.equal(teacher.value,'t');assert.equal(reload.disabled,false);
+  fail=false;await reload.onclick();assert.equal(teacher.value,'t2');assert.equal(stage.value,'in_progress');assert.equal(start.value,'2099-01-01T14:00');assert.equal(other.value,'2099-01-02T14:00');assert.equal(reload.hidden,true);await one.children[4].onclick();assert.equal(sent.expectedRevision,'v3');
+  current=[{...first,status:'confirmed',bookingStatus:'reserved',instructorName:'講師二',startsAt:Date.parse('2099-01-01T14:00:00+08:00'),endsAt:Date.parse('2099-01-01T15:00:00+08:00')},second];events['coaching-requests-updated']({detail:{requests:current}});await reload.onclick();assert.equal(pending.children.length,1);assert.equal(pending.children[0],two);assert.equal(other.value,'2099-01-02T14:00');assert.match(root.children[4].children[0].children[0].textContent,/學員一/);
+});
