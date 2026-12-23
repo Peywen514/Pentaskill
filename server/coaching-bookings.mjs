@@ -23,7 +23,7 @@ export async function listInstructorCoachingBookings(db,user,useEndTimes=false){
   return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,topic:r.topic,status:r.status,studentName:r.student_name})),hasMore:rows.results.length>200};
 }
 export async function listCoachingNotifications(db,user){
-  const rows=await db.prepare(`SELECT n.id,n.event,n.created_at,n.read_at,b.starts_at,s.name AS student_name,i.name AS instructor_name
+  const rows=await db.prepare(`SELECT n.id,n.event,n.created_at,n.read_at,b.starts_at,s.name AS student_name,CASE WHEN n.recipient_role='instructor' AND n.recipient_id<>b.instructor_id THEN NULL ELSE i.name END AS instructor_name
     FROM coaching_notifications n JOIN users u ON u.id=n.recipient_id AND u.role=n.recipient_role AND u.active=1
     JOIN coaching_bookings b ON b.id=n.booking_id JOIN users s ON s.id=b.user_id JOIN users i ON i.id=b.instructor_id
     WHERE n.recipient_id=? ORDER BY n.created_at DESC,n.id DESC LIMIT 101`).bind(user.id).all();

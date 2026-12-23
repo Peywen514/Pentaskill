@@ -27,10 +27,14 @@ export async function changeCoachingInstructor(db,actor,input,now=Date.now()){
   }catch(error){if(error instanceof AuthError)throw error;if(/UNIQUE constraint failed/i.test(String(error.message)))throw new AuthError('新講師時間衝突，請重新核對',409);throw error}
 }
 export async function listInstructorChangeNotices(db,user){
-  const rows=await db.prepare(`SELECT c.created_at,b.starts_at,s.name AS student_name,old.name AS old_name,new.name AS new_name
+  const rows=await db.prepare(`SELECT c.created_at,(n.recipient_role='instructor' AND n.recipient_id=c.old_instructor_id) AS is_former,
+    CASE WHEN n.recipient_role='instructor' AND n.recipient_id=c.old_instructor_id THEN NULL ELSE b.starts_at END AS starts_at,
+    CASE WHEN n.recipient_role='instructor' AND n.recipient_id=c.old_instructor_id THEN NULL ELSE s.name END AS student_name,
+    CASE WHEN n.recipient_role='instructor' AND n.recipient_id=c.old_instructor_id THEN NULL ELSE old.name END AS old_name,
+    CASE WHEN n.recipient_role='instructor' AND n.recipient_id=c.old_instructor_id THEN NULL ELSE new.name END AS new_name
     FROM coaching_instructor_change_notices n JOIN users u ON u.id=n.recipient_id AND u.role=n.recipient_role AND u.active=1
     JOIN coaching_instructor_changes c ON c.id=n.change_id JOIN coaching_bookings b ON b.id=c.booking_id
     JOIN users s ON s.id=b.user_id JOIN users old ON old.id=c.old_instructor_id JOIN users new ON new.id=c.new_instructor_id
     WHERE n.recipient_id=? ORDER BY c.created_at DESC,c.id DESC LIMIT 51`).bind(user.id).all();
-  return {notices:rows.results.slice(0,50).map(r=>({createdAt:r.created_at,startsAt:r.starts_at,studentName:r.student_name,oldInstructor:r.old_name,newInstructor:r.new_name})),hasMore:rows.results.length>50};
+  return {notices:rows.results.slice(0,50).map(r=>r.is_former?{createdAt:r.created_at,formerInstructor:true}:{createdAt:r.created_at,formerInstructor:false,startsAt:r.starts_at,studentName:r.student_name,oldInstructor:r.old_name,newInstructor:r.new_name}),hasMore:rows.results.length>50};
 }

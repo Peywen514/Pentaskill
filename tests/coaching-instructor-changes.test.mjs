@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {changeCoachingInstructor,listInstructorChangeNotices} from '../server/coaching-instructor-changes.mjs';
+import {listCoachingNotifications} from '../server/coaching-bookings.mjs';
 
 test('更換講師保留堂數及時間，核對衝堂、身分、狀態並通知相關帳號',async()=>{
   const sql=new DatabaseSync(':memory:');
   try{
     sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE users(id TEXT PRIMARY KEY,name TEXT,role TEXT,active INTEGER,email TEXT); CREATE TABLE admin_audit(id TEXT PRIMARY KEY,actor_id TEXT,action TEXT,target TEXT,detail TEXT,created_at INTEGER); INSERT INTO users VALUES('s','學員','student',1,'s@test'),('x','其他學員','student',1,'x@test'),('t','原講師','instructor',1,'t@test'),('n','新講師','instructor',1,'n@test'),('a','管理員','admin',1,'a@test')");
-    for(const f of ['0009_coaching_credit_ledger.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql','0018_coaching_requests.sql','0019_coaching_request_assignment.sql','0022_coaching_instructor_changes.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+    for(const f of ['0009_coaching_credit_ledger.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql','0016_coaching_notifications.sql','0018_coaching_requests.sql','0019_coaching_request_assignment.sql','0022_coaching_instructor_changes.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
     const db={prepare(q){return {values:[],bind(...v){this.values=v;return this},async all(){return {results:sql.prepare(q).all(...this.values)}}}},async batch(stmts){sql.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await s.all());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
     const now=1800000000000,start=now+86400000,actor={id:'a',email:'a@test'},input={id:'b',expectedInstructorId:'t',instructorId:'n',reason:'臨時調整'};
     sql.prepare("INSERT INTO coaching_bookings VALUES('b','s','t',?,'合成課程','reserved',0,0)").run(start);
@@ -30,6 +31,11 @@ test('更換講師保留堂數及時間，核對衝堂、身分、狀態並通�
     assert.equal(sql.prepare("SELECT COUNT(*) n FROM coaching_credit_ledger WHERE kind='reserve'").get().n,1);
     assert.deepEqual(sql.prepare('SELECT recipient_id FROM coaching_instructor_change_notices ORDER BY recipient_id').all().map(x=>x.recipient_id),['a','n','s','t']);
     assert.equal((await listInstructorChangeNotices(db,{id:'s'})).notices[0].newInstructor,'新講師');
+    assert.deepEqual((await listInstructorChangeNotices(db,{id:'t'})).notices[0],{createdAt:now,formerInstructor:true});
+    sql.exec("INSERT INTO coaching_notifications(id,booking_id,recipient_id,recipient_role,event,created_at) VALUES('prior','b','t','instructor','reserved',1)");
+    assert.equal((await listCoachingNotifications(db,{id:'t'})).notifications[0].instructorName,null);
+    assert.equal((await listInstructorChangeNotices(db,{id:'n'})).notices[0].studentName,'學員');
+    assert.equal((await listInstructorChangeNotices(db,{id:'a'})).notices[0].newInstructor,'新講師');
     assert.equal((await listInstructorChangeNotices(db,{id:'x'})).notices.length,0);
     await assert.rejects(changeCoachingInstructor(db,actor,input,now),e=>e.status===409);
     assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_instructor_changes').get().n,1);
