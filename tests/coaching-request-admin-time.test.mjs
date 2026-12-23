@@ -4,7 +4,7 @@ import {runInNewContext} from 'node:vm';
 import {coachingRequestAdminJs} from '../server/coaching-request-admin-ui.mjs';
 
 test('管理員時間下限依台北時間更新，結束須晚於開始且送出時再次檢查',async()=>{
-  let now=Date.parse('2026-12-31T15:59:30Z'),posts=0;
+  let now=Date.parse('2026-12-31T15:59:30Z'),posts=0,sent;
   class Clock extends Date {static now(){return now}}
   class Node {
     constructor(tag){this.tag=tag;this.children=[];this.style={};this.events={};this.value='';this.textContent='';this.isConnected=true}
@@ -13,7 +13,7 @@ test('管理員時間下限依台北時間更新，結束須晚於開始且送�
   }
   const root=new Node('root'),inputs=[];
   const events={};const document={querySelector:()=>root,createElement(tag){const n=new Node(tag);if(tag==='input')inputs.push(n);return n},addEventListener(name,fn){events[name]=fn},dispatchEvent(){}};
-  const fetch=async(path,options)=>{if(options?.method==='POST')posts++;return {ok:true,json:async()=>path.includes('people')?{people:[{id:'t',name:'講師',role:'instructor',active:true}]}:path.includes('request-course-sources')?{sources:[{grantId:'other',courseVerified:false,remaining:3,expiresAt:Date.parse('2027-06-01T00:00:00Z')},{grantId:'course',courseVerified:true,courseTitle:'合成錄播課程',instructorName:'示範講師',remaining:1,expiresAt:Date.parse('2027-06-01T00:00:00Z')}]}:{requests:[{id:'r',studentName:'合成學員',preferences:[],status:'pending',instructorId:'t',stage:'agreed'}]}}};
+  const fetch=async(path,options)=>{if(options?.method==='POST'){posts++;sent=JSON.parse(options.body)}return {ok:true,json:async()=>path.includes('people')?{people:[{id:'t',name:'講師',role:'instructor',active:true}]}:path.includes('request-course-sources')?{sources:[{grantId:'other',courseVerified:false,remaining:3,expiresAt:Date.parse('2027-06-01T00:00:00Z')},{grantId:'course',courseVerified:true,courseTitle:'合成錄播課程',instructorName:'示範講師',remaining:1,expiresAt:Date.parse('2027-06-01T00:00:00Z')}]}:{requests:[{id:'r',studentName:'合成學員',preferences:[],status:'pending',instructorId:'t',stage:'agreed'}]}}};
   runInNewContext(coachingRequestAdminJs,{document,fetch,Date:Clock,Intl,Option:class {constructor(label,value){this.textContent=label;this.value=value}},setInterval:()=>1,clearInterval(){},Event:class {}});
   await new Promise(resolve=>setImmediate(resolve));
   const [start,end]=inputs;assert.equal(start.min,'2027-01-01T00:00');assert.equal(end.min,start.min);
@@ -25,4 +25,5 @@ test('管理員時間下限依台北時間更新，結束須晚於開始且送�
   events['coaching-requests-updated']({detail:{requests:[{id:'r',studentName:'合成學員',preferences:[],status:'pending',instructorId:'t',stage:'agreed'},{id:'cancelled',studentName:'合成學員',preferences:[],status:'confirmed',bookingStatus:'cancelled',instructorName:'講師',startsAt:Date.parse('2027-01-02T10:00:00+08:00'),endsAt:Date.parse('2027-01-02T11:00:00+08:00')}]}});
   assert.equal(pending.children[0],row);assert.equal(start.value,'2027-01-01T01:00');assert.match(root.children[3].children[0].children[1].textContent,/已取消/);
   await confirm.onclick();assert.equal(posts,0);assert.match(root.children.at(-1).textContent,/尚未發生/);
+  start.value='2027-01-01T02:00';end.value='2027-01-01T03:00';await confirm.onclick();assert.equal(posts,1);assert.equal(sent.instructorId,'t');assert.equal(sent.grantId,'course');
 });
