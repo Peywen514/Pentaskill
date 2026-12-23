@@ -8,7 +8,7 @@ test('管理員時間下限依台北時間更新，結束須晚於開始且送�
   class Clock extends Date {static now(){return now}}
   class Node {
     constructor(tag){this.tag=tag;this.children=[];this.style={};this.events={};this.value='';this.textContent='';this.isConnected=true}
-    append(...items){this.children.push(...items)} replaceChildren(){this.children=[]} add(option){if(!this.children.length)this.value=option.value;this.children.push(option)}
+    append(...items){for(const item of items)if(typeof item==='object')item.parent=this;this.children.push(...items)} replaceChildren(){this.children=[]} remove(){if(this.parent)this.parent.children=this.parent.children.filter(child=>child!==this)} add(option){if(!this.children.length)this.value=option.value;this.children.push(option)}
     setAttribute(){} addEventListener(name,fn){this.events[name]=fn} checkValidity(){return !!this.value&&this.value>=this.min}
   }
   const root=new Node('root'),inputs=[];
@@ -28,5 +28,22 @@ test('管理員時間下限依台北時間更新，結束須晚於開始且送�
   assert.equal(pending.children.length,2);assert.equal(pending.children[0],row);assert.match(pending.children[1].children[0].textContent,/新合成學員/);assert.equal(start.value,'2027-01-01T01:00');assert.match(notice.textContent,/已有更新/);assert.match(root.children[4].children[0].children[1].textContent,/已取消/);
   const filter=root.children[0];stage.value='in_progress';stage.events.change();filter.value='none';filter.onchange();assert.equal(row.hidden,true);assert.equal(pending.children[1].hidden,false);assert.equal(start.value,'2027-01-01T01:00');filter.value='t';filter.onchange();assert.equal(row.hidden,false);assert.equal(pending.children[1].hidden,true);assert.equal(pending.children[0],row);assert.equal(teacher.value,'t');assert.equal(stage.value,'in_progress');assert.equal(end.value,'2027-01-01T02:00');assert.match(notice.textContent,/已有更新/);stage.value='agreed';stage.events.change();
   await confirm.onclick();assert.equal(posts,2);assert.match(rowStatus.textContent,/尚未發生/);
-  start.value='2027-01-01T02:00';end.value='2027-01-01T03:00';await confirm.onclick();assert.equal(posts,3);assert.equal(sent.instructorId,'t');assert.equal(Object.hasOwn(sent,'grantId'),false);assert.equal(paths.some(path=>path.includes('request-course-sources')),false);assert.equal(eventsSent,1);assert.equal(confirm.disabled,true);assert.match(rowStatus.textContent,/預約已建立.*畫面暫時無法更新/);
+  const other=pending.children[1],otherStage=other.children[2],otherStart=other.children[6].children[0];otherStage.value='in_progress';otherStart.value='2027-01-02T14:00';
+  start.value='2027-01-01T02:00';end.value='2027-01-01T03:00';await confirm.onclick();assert.equal(posts,3);assert.equal(sent.instructorId,'t');assert.equal(Object.hasOwn(sent,'grantId'),false);assert.equal(paths.some(path=>path.includes('request-course-sources')),false);assert.equal(eventsSent,1);assert.equal(confirm.disabled,true);assert.match(root.children[5].textContent,/預約已建立.*畫面暫時無法更新/);assert.equal(pending.children.length,1);assert.equal(pending.children[0],other);assert.equal(otherStage.value,'in_progress');assert.equal(otherStart.value,'2027-01-02T14:00');events['coaching-requests-updated'](update);assert.equal(pending.children.length,1);
+});
+
+test('確認課程並更新備查時保留其他意願草稿，舊更新不會復原已確認列',async()=>{
+  class Node {
+    constructor(){this.children=[];this.style={};this.events={};this.value='';this.textContent='';this.isConnected=true}
+    append(...items){for(const item of items)if(typeof item==='object')item.parent=this;this.children.push(...items)} replaceChildren(){this.children=[]} remove(){if(this.parent)this.parent.children=this.parent.children.filter(child=>child!==this)} add(option){if(!this.children.length)this.value=option.value;this.children.push(option)}
+    setAttribute(){} addEventListener(name,fn){this.events[name]=fn} checkValidity(){return !!this.value&&this.value>=this.min}
+  }
+  const root=new Node(),events={},document={querySelector:()=>root,createElement:()=>new Node(),addEventListener(name,fn){events[name]=fn},dispatchEvent(){}};
+  const first={id:'first',studentName:'第一位',preferences:[],status:'pending',instructorId:'t',stage:'agreed',assignmentRevision:'a'},second={id:'second',studentName:'第二位',preferences:[],status:'pending',instructorId:'t',stage:'agreed',assignmentRevision:'b'};
+  const confirmed={...first,status:'confirmed',bookingStatus:'reserved',instructorName:'講師',startsAt:Date.parse('2099-01-01T14:00:00+08:00'),endsAt:Date.parse('2099-01-01T15:00:00+08:00')};let saved=false;
+  const fetch=async(path,options)=>{if(options?.method==='POST')saved=true;return {ok:true,json:async()=>path.includes('people')?{people:[{id:'t',name:'講師',role:'instructor',active:true}]}:options?.method==='POST'?{}:{requests:saved?[confirmed,second]:[first,second]}}};
+  runInNewContext(coachingRequestAdminJs,{document,fetch,Date,Intl,Option:class {constructor(label,value){this.value=value}},setInterval:()=>1,clearInterval(){},Event:class {}});await new Promise(resolve=>setImmediate(resolve));
+  const pending=root.children[1],one=pending.children[0],two=pending.children[1],twoStage=two.children[2],twoStart=two.children[6].children[0];twoStage.value='in_progress';twoStart.value='2099-01-02T14:00';one.children[6].children[0].value='2099-01-01T14:00';one.children[7].children[0].value='2099-01-01T15:00';await one.children.at(-3).onclick();
+  assert.equal(pending.children.length,1);assert.equal(pending.children[0],two);assert.equal(twoStage.value,'in_progress');assert.equal(twoStart.value,'2099-01-02T14:00');assert.match(root.children[4].children[0].children[0].textContent,/第一位/);assert.match(root.children[5].textContent,/預約已建立/);
+  events['coaching-requests-updated']({detail:{requests:[first,second]}});assert.equal(pending.children.length,1);assert.equal(pending.children[0],two);assert.equal(twoStart.value,'2099-01-02T14:00');
 });
