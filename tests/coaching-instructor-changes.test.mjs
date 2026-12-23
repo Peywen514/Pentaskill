@@ -9,7 +9,7 @@ test('更換講師保留堂數及時間，核對衝堂、身分、狀態並通�
   const sql=new DatabaseSync(':memory:');
   try{
     sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE users(id TEXT PRIMARY KEY,name TEXT,role TEXT,active INTEGER,email TEXT); CREATE TABLE admin_audit(id TEXT PRIMARY KEY,actor_id TEXT,action TEXT,target TEXT,detail TEXT,created_at INTEGER); INSERT INTO users VALUES('s','學員','student',1,'s@test'),('x','其他學員','student',1,'x@test'),('t','原講師','instructor',1,'t@test'),('n','新講師','instructor',1,'n@test'),('a','管理員','admin',1,'a@test')");
-    for(const f of ['0009_coaching_credit_ledger.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql','0016_coaching_notifications.sql','0018_coaching_requests.sql','0019_coaching_request_assignment.sql','0022_coaching_instructor_changes.sql','0023_instructor_change_times.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+    for(const f of ['0009_coaching_credit_ledger.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql','0016_coaching_notifications.sql','0018_coaching_requests.sql','0019_coaching_request_assignment.sql','0022_coaching_instructor_changes.sql','0023_instructor_change_times.sql','0024_instructor_change_email_outbox.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
     const db={prepare(q){return {values:[],bind(...v){this.values=v;return this},async all(){return {results:sql.prepare(q).all(...this.values)}}}},async batch(stmts){sql.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await s.all());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
     const now=1800000000000,start=now+86400000,actor={id:'a',email:'a@test'},input={id:'b',expectedInstructorId:'t',instructorId:'n',reason:'臨時調整'};
     sql.prepare("INSERT INTO coaching_bookings VALUES('b','s','t',?,'合成課程','reserved',0,0)").run(start);
@@ -24,12 +24,19 @@ test('更換講師保留堂數及時間，核對衝堂、身分、狀態並通�
     assert.equal(sql.prepare("SELECT instructor_id FROM coaching_bookings WHERE id='b'").get().instructor_id,'t');
     assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_instructor_changes').get().n,0);
     sql.exec('DROP TRIGGER synthetic_notice_failure');
+    sql.exec("CREATE TRIGGER synthetic_queue_failure BEFORE INSERT ON coaching_change_email_outbox BEGIN SELECT RAISE(ABORT,'synthetic queue failure'); END");
+    await assert.rejects(changeCoachingInstructor(db,actor,input,now),/synthetic queue failure/);
+    assert.equal(sql.prepare("SELECT instructor_id FROM coaching_bookings WHERE id='b'").get().instructor_id,'t');
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_instructor_changes').get().n,0);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_audit').get().n,0);
+    sql.exec('DROP TRIGGER synthetic_queue_failure');
     await changeCoachingInstructor(db,actor,input,now);
     const booking=sql.prepare("SELECT instructor_id,starts_at,status FROM coaching_bookings WHERE id='b'").get();assert.equal(booking.instructor_id,'n');assert.equal(booking.starts_at,start);assert.equal(booking.status,'reserved');
     assert.equal(sql.prepare("SELECT instructor_id FROM coaching_request_assignment WHERE request_id='r'").get().instructor_id,'n');
     assert.equal(sql.prepare("SELECT grant_id FROM coaching_credit_allocations WHERE booking_id='b'").get().grant_id,'grant');
     assert.equal(sql.prepare("SELECT COUNT(*) n FROM coaching_credit_ledger WHERE kind='reserve'").get().n,1);
     assert.deepEqual(sql.prepare('SELECT recipient_id FROM coaching_instructor_change_notices ORDER BY recipient_id').all().map(x=>x.recipient_id),['a','n','s','t']);
+    assert.equal(sql.prepare("SELECT COUNT(*) n FROM coaching_change_email_outbox WHERE status='pending'").get().n,4);
     assert.equal((await listInstructorChangeNotices(db,{id:'s'})).notices[0].newInstructor,'新講師');
     assert.deepEqual((await listInstructorChangeNotices(db,{id:'t'})).notices[0],{createdAt:now,formerInstructor:true,startsAt:start,endsAt:start+7200000,studentName:'學員'});
     sql.prepare("UPDATE coaching_bookings SET starts_at=? WHERE id='b'").run(start+86400000);
