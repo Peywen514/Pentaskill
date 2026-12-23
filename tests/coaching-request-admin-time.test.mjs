@@ -30,6 +30,7 @@ test('管理員時間下限依台北時間更新，結束須晚於開始且送�
   await confirm.onclick();assert.equal(posts,2);assert.match(rowStatus.textContent,/尚未發生/);
   const other=pending.children[1],otherStage=other.children[2],otherStart=other.children[6].children[0];otherStage.value='in_progress';otherStart.value='2027-01-02T14:00';
   start.value='2027-01-01T02:00';end.value='2027-01-01T03:00';await confirm.onclick();assert.equal(posts,3);assert.equal(sent.instructorId,'t');assert.equal(Object.hasOwn(sent,'grantId'),false);assert.equal(paths.some(path=>path.includes('request-course-sources')),false);assert.equal(eventsSent,1);assert.equal(confirm.disabled,true);assert.match(root.children[5].textContent,/預約已建立.*畫面暫時無法更新/);assert.equal(pending.children.length,1);assert.equal(pending.children[0],other);assert.equal(otherStage.value,'in_progress');assert.equal(otherStart.value,'2027-01-02T14:00');events['coaching-requests-updated'](update);assert.equal(pending.children.length,1);
+  assert.equal(sent.expectedRevision,'new-revision');
 });
 
 test('確認課程並更新備查時保留其他意願草稿，舊更新不會復原已確認列',async()=>{

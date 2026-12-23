@@ -42,6 +42,7 @@ export async function assignCoachingRequest(db,actor,input,now=Date.now()){
 }
 export async function confirmCoachingRequest(db,actor,input,now=Date.now()){
   if(input&&Object.hasOwn(input,'grantId'))throw new AuthError('個教安排方式已更新，請重新整理後再確認課程',409);
+  if(typeof input?.expectedRevision!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(input.expectedRevision))throw new AuthError('個教安排方式已更新，請重新整理後再確認課程',409);
   if(!/^[a-zA-Z0-9_-]{1,80}$/.test(input?.id??'')||!/^[a-zA-Z0-9_-]{1,80}$/.test(input?.instructorId??'')||!Number.isSafeInteger(input.startsAt)||!Number.isSafeInteger(input.endsAt)||input.startsAt<=now||input.endsAt<=input.startsAt||input.endsAt-input.startsAt>24*3600000)throw new AuthError('請選擇講師並填寫有效的上課開始與結束時間');
   const bookingId=randomUUID();
   try{
@@ -51,9 +52,9 @@ export async function confirmCoachingRequest(db,actor,input,now=Date.now()){
         FROM coaching_requests r JOIN coaching_request_assignment a ON a.request_id=r.id
         JOIN users i ON i.id=a.instructor_id AND i.role='instructor' AND i.active=1
         JOIN users s ON s.id=r.user_id AND s.active=1
-        WHERE r.id=? AND r.status='pending' AND a.stage='agreed' AND a.instructor_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1)
+        WHERE r.id=? AND r.status='pending' AND a.stage='agreed' AND a.instructor_id=? AND a.revision=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1)
         AND NOT EXISTS(SELECT 1 FROM coaching_bookings b LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id
-          WHERE b.status='reserved' AND (b.instructor_id=i.id OR b.user_id=r.user_id) AND b.starts_at<? AND COALESCE(e.ends_at,b.starts_at+3600000)>?) RETURNING id`).bind(bookingId,input.startsAt,now,now,input.id,input.instructorId,actor.id,actor.email,input.endsAt,input.startsAt),
+          WHERE b.status='reserved' AND (b.instructor_id=i.id OR b.user_id=r.user_id) AND b.starts_at<? AND COALESCE(e.ends_at,b.starts_at+3600000)>?) RETURNING id`).bind(bookingId,input.startsAt,now,now,input.id,input.instructorId,input.expectedRevision,actor.id,actor.email,input.endsAt,input.startsAt),
       db.prepare('INSERT INTO coaching_booking_end_times(booking_id,ends_at) SELECT id,? FROM coaching_bookings WHERE id=?').bind(input.endsAt,bookingId),
       db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'reserve',1,id,?,'管理員確認個教',? FROM coaching_bookings WHERE id=?").bind(randomUUID(),actor.id,now,bookingId),
       db.prepare("UPDATE coaching_requests SET status='confirmed',booking_id=?,updated_at=? WHERE id=? AND status='pending' AND EXISTS(SELECT 1 FROM coaching_bookings WHERE id=?)").bind(bookingId,now,input.id,bookingId),
