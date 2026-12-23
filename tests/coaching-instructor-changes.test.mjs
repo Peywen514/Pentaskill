@@ -9,7 +9,7 @@ test('更換講師保留堂數及時間，核對衝堂、身分、狀態並通�
   const sql=new DatabaseSync(':memory:');
   try{
     sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE users(id TEXT PRIMARY KEY,name TEXT,role TEXT,active INTEGER,email TEXT); CREATE TABLE admin_audit(id TEXT PRIMARY KEY,actor_id TEXT,action TEXT,target TEXT,detail TEXT,created_at INTEGER); INSERT INTO users VALUES('s','學員','student',1,'s@test'),('x','其他學員','student',1,'x@test'),('t','原講師','instructor',1,'t@test'),('n','新講師','instructor',1,'n@test'),('a','管理員','admin',1,'a@test')");
-    for(const f of ['0009_coaching_credit_ledger.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql','0016_coaching_notifications.sql','0018_coaching_requests.sql','0019_coaching_request_assignment.sql','0022_coaching_instructor_changes.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+    for(const f of ['0009_coaching_credit_ledger.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql','0016_coaching_notifications.sql','0018_coaching_requests.sql','0019_coaching_request_assignment.sql','0022_coaching_instructor_changes.sql','0023_instructor_change_times.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
     const db={prepare(q){return {values:[],bind(...v){this.values=v;return this},async all(){return {results:sql.prepare(q).all(...this.values)}}}},async batch(stmts){sql.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await s.all());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
     const now=1800000000000,start=now+86400000,actor={id:'a',email:'a@test'},input={id:'b',expectedInstructorId:'t',instructorId:'n',reason:'臨時調整'};
     sql.prepare("INSERT INTO coaching_bookings VALUES('b','s','t',?,'合成課程','reserved',0,0)").run(start);
@@ -31,7 +31,10 @@ test('更換講師保留堂數及時間，核對衝堂、身分、狀態並通�
     assert.equal(sql.prepare("SELECT COUNT(*) n FROM coaching_credit_ledger WHERE kind='reserve'").get().n,1);
     assert.deepEqual(sql.prepare('SELECT recipient_id FROM coaching_instructor_change_notices ORDER BY recipient_id').all().map(x=>x.recipient_id),['a','n','s','t']);
     assert.equal((await listInstructorChangeNotices(db,{id:'s'})).notices[0].newInstructor,'新講師');
-    assert.deepEqual((await listInstructorChangeNotices(db,{id:'t'})).notices[0],{createdAt:now,formerInstructor:true});
+    assert.deepEqual((await listInstructorChangeNotices(db,{id:'t'})).notices[0],{createdAt:now,formerInstructor:true,startsAt:start,endsAt:start+7200000,studentName:'學員'});
+    sql.prepare("UPDATE coaching_bookings SET starts_at=? WHERE id='b'").run(start+86400000);
+    assert.equal((await listInstructorChangeNotices(db,{id:'t'})).notices[0].startsAt,start);
+    sql.prepare("UPDATE coaching_bookings SET starts_at=? WHERE id='b'").run(start);
     sql.exec("INSERT INTO coaching_notifications(id,booking_id,recipient_id,recipient_role,event,created_at) VALUES('prior','b','t','instructor','reserved',1)");
     assert.equal((await listCoachingNotifications(db,{id:'t'})).notifications[0].instructorName,null);
     assert.equal((await listInstructorChangeNotices(db,{id:'n'})).notices[0].studentName,'學員');
@@ -46,5 +49,17 @@ test('更換講師保留堂數及時間，核對衝堂、身分、狀態並通�
     await assert.rejects(changeCoachingInstructor(db,actor,reverse,now),e=>e.status===409);
     sql.exec("UPDATE coaching_bookings SET status='cancelled' WHERE id='b'");
     await assert.rejects(changeCoachingInstructor(db,actor,reverse,now),e=>e.status===409);
+  }finally{sql.close()}
+});
+
+test('時間遷移保留既有講師異動並帶入當前預約時間',()=>{
+  const sql=new DatabaseSync(':memory:');
+  try{
+    sql.exec("CREATE TABLE coaching_bookings(id TEXT PRIMARY KEY,starts_at INTEGER); CREATE TABLE coaching_booking_end_times(booking_id TEXT,ends_at INTEGER); CREATE TABLE users(id TEXT PRIMARY KEY); INSERT INTO users VALUES('old'),('new'),('admin'); INSERT INTO coaching_bookings VALUES('b',1000); INSERT INTO coaching_booking_end_times VALUES('b',2000)");
+    sql.exec(readFileSync(new URL('../migrations/0022_coaching_instructor_changes.sql',import.meta.url),'utf8'));
+    sql.exec("INSERT INTO coaching_instructor_changes VALUES('change','b','old','new','admin','合成',1); INSERT INTO coaching_instructor_change_notices VALUES('change','old','instructor')");
+    sql.exec(readFileSync(new URL('../migrations/0023_instructor_change_times.sql',import.meta.url),'utf8'));
+    const row=sql.prepare("SELECT starts_at,ends_at FROM coaching_instructor_changes WHERE id='change'").get();assert.deepEqual({...row},{starts_at:1000,ends_at:2000});
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_instructor_change_notices').get().n,1);
   }finally{sql.close()}
 });
