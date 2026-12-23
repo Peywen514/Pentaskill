@@ -11,16 +11,16 @@ export async function listCoachingSlots(db,now=Date.now()){
     ORDER BY s.starts_at,s.instructor_id LIMIT 201`).bind(now+72*3600000,now+180*86400000).all();
   return {slots:rows.results.slice(0,200).map(r=>({instructorId:r.instructor_id,instructorName:r.name,startsAt:r.starts_at})),hasMore:rows.results.length>200};
 }
-export async function listOwnCoachingBookings(db,user){
-  const rows=await db.prepare(`SELECT b.id,b.starts_at,b.topic,b.status,u.name AS instructor_name FROM coaching_bookings b JOIN users u ON u.id=b.instructor_id
+export async function listOwnCoachingBookings(db,user,useEndTimes=false){
+  const rows=await db.prepare(`SELECT b.id,b.starts_at,${useEndTimes?'(SELECT ends_at FROM coaching_booking_end_times WHERE booking_id=b.id)':'NULL'} AS ends_at,b.topic,b.status,u.name AS instructor_name FROM coaching_bookings b JOIN users u ON u.id=b.instructor_id
     WHERE b.user_id=? ORDER BY b.starts_at DESC,b.id DESC LIMIT 201`).bind(user.id).all();
-  return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,topic:r.topic,status:r.status,instructorName:r.instructor_name})),hasMore:rows.results.length>200};
+  return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,topic:r.topic,status:r.status,instructorName:r.instructor_name})),hasMore:rows.results.length>200};
 }
-export async function listInstructorCoachingBookings(db,user){
-  const rows=await db.prepare(`SELECT b.id,b.starts_at,b.topic,b.status,s.name AS student_name FROM coaching_bookings b JOIN users s ON s.id=b.user_id
+export async function listInstructorCoachingBookings(db,user,useEndTimes=false){
+  const rows=await db.prepare(`SELECT b.id,b.starts_at,${useEndTimes?'(SELECT ends_at FROM coaching_booking_end_times WHERE booking_id=b.id)':'NULL'} AS ends_at,b.topic,b.status,s.name AS student_name FROM coaching_bookings b JOIN users s ON s.id=b.user_id
     WHERE b.instructor_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND role='instructor' AND active=1)
     ORDER BY b.starts_at DESC,b.id DESC LIMIT 201`).bind(user.id,user.id).all();
-  return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,topic:r.topic,status:r.status,studentName:r.student_name})),hasMore:rows.results.length>200};
+  return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,topic:r.topic,status:r.status,studentName:r.student_name})),hasMore:rows.results.length>200};
 }
 export async function listCoachingNotifications(db,user){
   const rows=await db.prepare(`SELECT n.id,n.event,n.created_at,n.read_at,b.starts_at,s.name AS student_name,i.name AS instructor_name

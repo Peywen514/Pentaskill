@@ -58,11 +58,11 @@ export async function workerApi(request,store,env={}) {
     if(request.method==='GET' && url.pathname==='/api/coaching/requests'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await listCoachingRequests(store.db,user.id));}
     if(request.method==='GET' && ['/api/coaching/slots','/api/coaching/bookings'].includes(url.pathname)){
       if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);
-      const user=await store.requireRole(token,['student','instructor','admin']);return json(200,url.pathname.endsWith('/slots')?await listCoachingSlots(store.db):await listOwnCoachingBookings(store.db,user));
+      const user=await store.requireRole(token,['student','instructor','admin']);return json(200,url.pathname.endsWith('/slots')?await listCoachingSlots(store.db):await listOwnCoachingBookings(store.db,user,env.COACHING_REQUESTS_ENABLED==='true'));
     }
     if(request.method==='GET' && ['/api/instructor/coaching/bookings','/api/instructor/coaching/notifications'].includes(url.pathname)){
       if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教功能尚未開放',503);
-      const user=await store.requireRole(token,['instructor']);return json(200,url.pathname.endsWith('/bookings')?await listInstructorCoachingBookings(store.db,user):await listCoachingNotifications(store.db,user));
+      const user=await store.requireRole(token,['instructor']);return json(200,url.pathname.endsWith('/bookings')?await listInstructorCoachingBookings(store.db,user,env.COACHING_REQUESTS_ENABLED==='true'):await listCoachingNotifications(store.db,user));
     }
     if(request.method==='GET' && url.pathname==='/api/coaching-credits'){
       if(env.COACHING_CREDITS_ENABLED!=='true')throw new AuthError('個教額度尚未開放',503);

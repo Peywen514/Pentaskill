@@ -36,6 +36,8 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     sql.prepare("INSERT INTO coaching_credit_lots VALUES('grant',?)").run(startsAt+86400000);
     const response=await workerApi(siteReq('/api/coaching/reserve','a',{instructorId:'teacher',startsAt,topic:'合成上課內容'}),store,siteEnv);assert.equal(response.status,200);const booking=await response.json();
     const requestEnv={...siteEnv,COACHING_REQUESTS_ENABLED:'true'};
+    sql.exec('CREATE TABLE coaching_booking_end_times(booking_id TEXT PRIMARY KEY,ends_at INTEGER NOT NULL)');
+    sql.prepare('INSERT INTO coaching_booking_end_times VALUES(?,?)').run(booking.id,startsAt+7200000);
     assert.equal((await workerApi(siteReq('/api/coaching/reserve','a',{instructorId:'teacher',startsAt,topic:'合成上課內容'}),store,requestEnv)).status,409);
     assert.equal(sql.prepare('SELECT count(*) AS n FROM coaching_bookings').get().n,1);
     assert.equal(sql.prepare('SELECT count(*) AS n FROM coaching_email_outbox').get().n,2);
@@ -47,6 +49,9 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     assert.equal((await workerApi(siteReq('/api/instructor/coaching/bookings','a'),store,siteEnv)).status,403);
     assert.equal((await (await workerApi(siteReq('/api/instructor/coaching/bookings','teacher'),store,siteEnv)).json()).bookings.length,1);
     assert.equal((await (await workerApi(siteReq('/api/instructor/coaching/bookings','teacher2'),store,siteEnv)).json()).bookings.length,0);
+    assert.equal((await (await workerApi(siteReq('/api/coaching/bookings','a'),store,requestEnv)).json()).bookings[0].endsAt,startsAt+7200000);
+    assert.equal((await (await workerApi(siteReq('/api/instructor/coaching/bookings','teacher'),store,requestEnv)).json()).bookings[0].endsAt,startsAt+7200000);
+    assert.equal((await (await workerApi(siteReq('/api/instructor/coaching/bookings','teacher2'),store,requestEnv)).json()).bookings.length,0);
     const messages=(await (await workerApi(siteReq('/api/instructor/coaching/notifications','teacher'),store,siteEnv)).json()).notifications;assert.equal(messages.length,1);assert.equal(messages[0].event,'reserved');
     assert.equal((await (await workerApi(siteReq('/api/instructor/coaching/notifications','teacher2'),store,siteEnv)).json()).notifications.length,0);
     assert.equal((await workerApi(siteReq('/api/instructor/coaching/notification-read','teacher2',{id:messages[0].id}),store,siteEnv)).status,404);
@@ -58,6 +63,7 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     assert.equal((await workerApi(siteReq('/api/coaching/cancel','b',{id:booking.id}),store,siteEnv)).status,409);
     assert.equal((await previewAdmin(adminReq('/api/coaching/bookings'),adminEnv,{access:actor})).status,200);
     assert.equal((await workerApi(siteReq('/api/coaching/cancel','a',{id:booking.id}),store,requestEnv)).status,200);
+    assert.equal((await (await workerApi(siteReq('/api/coaching/bookings','a'),store,requestEnv)).json()).bookings[0].status,'cancelled');
     assert.equal(sql.prepare('SELECT count(*) AS n FROM coaching_email_outbox').get().n,4);
     assert.equal((await (await workerApi(siteReq('/api/instructor/coaching/notifications','teacher'),store,siteEnv)).json()).notifications.filter(n=>n.event==='cancelled').length,1);
     assert.equal((await (await workerApi(siteReq('/api/coaching/slots','a'),store,siteEnv)).json()).slots.length,1);
