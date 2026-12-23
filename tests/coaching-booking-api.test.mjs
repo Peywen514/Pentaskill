@@ -33,6 +33,10 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     assert.equal((await previewAdmin(adminReq('/api/coaching/instructor-change',change),adminEnv,{access:actor})).status,503);
     assert.equal((await previewAdmin(adminReq('/api/coaching/instructor-change-email-status'),adminEnv,{access:other})).status,403);
     assert.equal((await previewAdmin(adminReq('/api/coaching/instructor-change-email-status'),adminEnv,{access:actor})).status,503);
+    assert.equal((await previewAdmin(adminReq('/api/coaching/instructor-change-read',{id:'synthetic'}),adminEnv,{access:other})).status,403);
+    assert.equal((await previewAdmin(adminReq('/api/coaching/instructor-change-read',{id:'synthetic'}),adminEnv,{access:actor})).status,503);
+    assert.equal((await workerApi(siteReq('/api/coaching/instructor-change-read','a',{id:'synthetic'}),store,siteEnv)).status,503);
+    assert.equal((await workerApi(siteReq('/api/coaching/instructor-change-read','',{id:'synthetic'}),store,{...siteEnv,COACHING_INSTRUCTOR_CHANGE_ENABLED:'true'})).status,401);
     assert.equal((await previewAdmin(adminReq('/api/coaching/slot',slot,'https://evil.example'),adminEnv,{access:actor})).status,403);
     assert.equal((await previewAdmin(adminReq('/api/coaching/slot',slot),{...adminEnv,COACHING_BOOKINGS_ENABLED:'false'},{access:actor})).status,503);
     assert.equal((await previewAdmin(adminReq('/api/coaching/slot',slot),adminEnv,{access:actor})).status,200);

@@ -13,7 +13,7 @@ import {listCoachingEmailStatus} from './coaching-email.mjs';
 import {listCoachingRequests,assignCoachingRequest,confirmCoachingRequest} from './coaching-requests.mjs';
 import {coachingRequestAdminJs} from './coaching-request-admin-ui.mjs';
 import {listRequestCourseSources} from './coaching-course-sources.mjs';
-import {changeCoachingInstructor,listInstructorChangeNotices} from './coaching-instructor-changes.mjs';
+import {changeCoachingInstructor,listInstructorChangeNotices,markInstructorChangeNoticeRead} from './coaching-instructor-changes.mjs';
 import {listChangeEmailStatus} from './coaching-change-email.mjs';
 
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"};
@@ -70,13 +70,14 @@ export async function previewAdmin(request,env,ctx){
       if(url.pathname==='/api/finance/people'){const rows=await db.prepare('SELECT id,name,role,active FROM users ORDER BY name,id LIMIT 1001').all();if(rows.results.length>1000)throw new AuthError('帳號數量過多',503);return json(200,{people:rows.results.map(r=>({id:r.id,name:r.name,role:r.role,active:!!r.active}))});}
     }
     const paths=['/api/coaching-quote/create','/api/coaching-quote/revoke','/api/finance/record','/api/finance/void','/api/finance/share/reconcile','/api/coaching/slot','/api/coaching/complete','/api/coaching/refund','/api/coaching/notification-read'];
-    if(request.method!=='POST'||!(paths.includes(url.pathname)||['/api/coaching/request-assign','/api/coaching/request-confirm','/api/coaching/instructor-change'].includes(url.pathname)))return json(404,{error:'找不到這個服務'});
+    if(request.method!=='POST'||!(paths.includes(url.pathname)||['/api/coaching/request-assign','/api/coaching/request-confirm','/api/coaching/instructor-change','/api/coaching/instructor-change-read'].includes(url.pathname)))return json(404,{error:'找不到這個服務'});
     const body=await parseBody(request,env.ADMIN_ORIGIN);
     if(url.pathname.startsWith('/api/coaching/')){
       if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);
       if(url.pathname==='/api/coaching/request-assign'){if(env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);return json(200,await assignCoachingRequest(db,actor,body));}
       if(url.pathname==='/api/coaching/request-confirm'){if(env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);return json(200,await confirmCoachingRequest(db,actor,body));}
       if(url.pathname==='/api/coaching/instructor-change'){if(env.COACHING_REQUESTS_ENABLED!=='true'||env.COACHING_INSTRUCTOR_CHANGE_ENABLED!=='true')throw new AuthError('更換講師功能尚未開放',503);return json(200,await changeCoachingInstructor(db,actor,body));}
+      if(url.pathname==='/api/coaching/instructor-change-read'){if(env.COACHING_INSTRUCTOR_CHANGE_ENABLED!=='true')throw new AuthError('更換講師功能尚未開放',503);return json(200,await markInstructorChangeNoticeRead(db,actor,body.id));}
       if(url.pathname==='/api/coaching/slot')return json(200,await setCoachingSlot(db,actor,body));
       if(url.pathname==='/api/coaching/complete')return json(200,await completeCoaching(db,actor,body,Date.now(),env.COACHING_REQUESTS_ENABLED==='true'));
       if(url.pathname==='/api/coaching/notification-read')return json(200,await markCoachingNotificationRead(db,actor,body.id));
