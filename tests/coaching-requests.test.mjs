@@ -6,7 +6,7 @@ import {createCoachingRequest,listCoachingRequests} from '../server/coaching-req
 
 test('時間意願保存多個選項，不建立預約或保留堂數，且只列出自己的資料',async()=>{
   const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON');
-  sql.exec('CREATE TABLE users(id TEXT PRIMARY KEY,name TEXT,active INTEGER); CREATE TABLE coaching_bookings(id TEXT PRIMARY KEY,starts_at INTEGER,status TEXT); CREATE TABLE coaching_credit_ledger(id TEXT PRIMARY KEY);');
+  sql.exec('CREATE TABLE users(id TEXT PRIMARY KEY,name TEXT,active INTEGER); CREATE TABLE coaching_bookings(id TEXT PRIMARY KEY,instructor_id TEXT,starts_at INTEGER,status TEXT); CREATE TABLE coaching_credit_ledger(id TEXT PRIMARY KEY);');
   sql.exec(readFileSync(new URL('../migrations/0018_coaching_requests.sql',import.meta.url),'utf8'));
   sql.exec(readFileSync(new URL('../migrations/0019_coaching_request_assignment.sql',import.meta.url),'utf8'));
   sql.exec("INSERT INTO users VALUES('a','學員甲',1),('b','學員乙',1)");

@@ -1,14 +1,15 @@
 import {renderCoachingCalendar} from './coaching-calendar.js';
 export async function mountInstructorCoaching(panel,request,isCurrent=()=>true){
-  let bookings,notifications;
-  try{[bookings,notifications]=await Promise.all([request('/api/instructor/coaching/bookings'),request('/api/instructor/coaching/notifications')])}catch{return}
+  let bookings,notifications,changes;
+  try{[bookings,notifications,changes]=await Promise.all([request('/api/instructor/coaching/bookings'),request('/api/instructor/coaching/notifications'),request('/api/coaching/instructor-changes').catch(()=>({notices:[]}))])}catch{return}
   if(!panel.isConnected||!isCurrent())return;
   panel.innerHTML='<h3>我的個教行事曆</h3><div data-calendar></div><h3>預約通知</h3><p role="status" aria-live="polite"></p><div data-notifications></div><h3>我的預約</h3><div data-bookings></div>';
   const status=panel.querySelector('[role=status]'),notice=panel.querySelector('[data-notifications]'),list=panel.querySelector('[data-bookings]');
   const time=value=>new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
   function render(){
     renderCoachingCalendar(panel.querySelector('[data-calendar]'),bookings.bookings.filter(b=>b.status==='reserved'||b.status==='completed').map(b=>({...b,calendarColors:true})),b=>b.studentName+' · '+({reserved:'已預約',completed:'已完成'}[b.status]??'處理中'));
-    notice.replaceChildren();if(!notifications.notifications.length)notice.textContent='目前沒有通知。';
+    notice.replaceChildren();if(!notifications.notifications.length&&!changes.notices.length)notice.textContent='目前沒有通知。';
+    for(const n of changes.notices){const row=document.createElement('p');row.textContent='講師變更 · '+n.studentName+' · '+time(n.startsAt)+' · '+n.oldInstructor+' → '+n.newInstructor;notice.append(row)}
     for(const n of notifications.notifications){const row=document.createElement('p'),text=document.createElement('span');text.textContent=(n.readAt?'':'未讀 · ')+(n.event==='reserved'?'新預約':'取消預約')+' · '+n.studentName+' · '+time(n.startsAt);row.append(text);
       if(!n.readAt){const button=document.createElement('button');button.type='button';button.textContent='標記已讀';button.addEventListener('click',async()=>{button.disabled=true;try{await request('/api/instructor/coaching/notification-read',{method:'POST',data:{id:n.id}});await reload()}catch(error){status.textContent=error.message;button.disabled=false}});row.append(' ',button)}notice.append(row)}
     list.replaceChildren();if(!bookings.bookings.length)list.textContent='目前沒有預約。';
@@ -16,6 +17,6 @@ export async function mountInstructorCoaching(panel,request,isCurrent=()=>true){
     if(bookings.hasMore||notifications.hasMore){const more=document.createElement('p');more.textContent='資料較多，僅顯示近期紀錄。';list.append(more)}
   }
   let version=0;
-  async function reload(){const current=++version,next=await Promise.all([request('/api/instructor/coaching/bookings'),request('/api/instructor/coaching/notifications')]);if(current===version&&panel.isConnected&&isCurrent()){[bookings,notifications]=next;render()}}
+  async function reload(){const current=++version,next=await Promise.all([request('/api/instructor/coaching/bookings'),request('/api/instructor/coaching/notifications'),request('/api/coaching/instructor-changes').catch(()=>({notices:[]}))]);if(current===version&&panel.isConnected&&isCurrent()){[bookings,notifications,changes]=next;render()}}
   render();const refresh=()=>{if(!panel.isConnected||!isCurrent())return;reload().catch(()=>{if(panel.isConnected)status.textContent='暫時無法更新預約，請稍後重試。'}).finally(()=>{if(panel.isConnected&&isCurrent())setTimeout(refresh,30000)})};setTimeout(refresh,30000);
 }

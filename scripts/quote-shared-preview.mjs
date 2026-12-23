@@ -23,9 +23,12 @@ const store=new D1AuthStore(db),siteEnv={DB:db,CLOUD_PREVIEW:'true',CLOUD_CART_E
 sqlite.exec(readFileSync(new URL('../migrations/0019_coaching_request_assignment.sql',import.meta.url),'utf8'));
 sqlite.exec(readFileSync(new URL('../migrations/0020_coaching_assignment_confirmed.sql',import.meta.url),'utf8'));
 sqlite.exec(readFileSync(new URL('../migrations/0021_coaching_explicit_credit_lot.sql',import.meta.url),'utf8'));
+sqlite.exec(readFileSync(new URL('../migrations/0022_coaching_instructor_changes.sql',import.meta.url),'utf8'));
+if(coachingPreview){siteEnv.COACHING_INSTRUCTOR_CHANGE_ENABLED='true';adminEnv.COACHING_INSTRUCTOR_CHANGE_ENABLED='true'}
 if(coachingPreview){siteEnv.COACHING_REQUESTS_ENABLED='true';adminEnv.COACHING_REQUESTS_ENABLED='true'}
 if(coachingPreview){
   const now=Date.now(),teacher=await store.createUser({email:'teacher@example.test',name:'示範講師',password:'synthetic-only-123'},'instructor'),student=await store.createUser({email:'student@example.test',name:'合成學員',password:'synthetic-only-123'});
+  await store.createUser({email:'teacher2@example.test',name:'第二位示範講師',password:'synthetic-only-123'},'instructor');
   sqlite.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES('preview-grant',?,'grant',3,'preview-order','合成示範堂數',?)").run(student.id,now);
   sqlite.prepare("INSERT INTO coaching_credit_lots(grant_id,expires_at) VALUES('preview-grant',?)").run(coachingExpiry(now));
   const slot=sqlite.prepare('INSERT INTO coaching_slots VALUES(?,?,1,?,?)'),first=Math.ceil((now+96*3600000)/3600000)*3600000;

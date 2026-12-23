@@ -28,6 +28,9 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     assert.equal((await previewAdmin(adminReq('/api/coaching/slot',slot),adminEnv,{access:other})).status,403);
     assert.equal((await previewAdmin(adminReq('/api/coaching/request-course-sources?id=synthetic'),adminEnv,{access:other})).status,403);
     assert.equal((await previewAdmin(adminReq('/api/coaching/request-course-sources?id=synthetic'),adminEnv,{access:actor})).status,503);
+    const change={id:'b',expectedInstructorId:'teacher',instructorId:'teacher2',reason:'synthetic'};
+    assert.equal((await previewAdmin(adminReq('/api/coaching/instructor-change',change),adminEnv,{access:other})).status,403);
+    assert.equal((await previewAdmin(adminReq('/api/coaching/instructor-change',change),adminEnv,{access:actor})).status,503);
     assert.equal((await previewAdmin(adminReq('/api/coaching/slot',slot,'https://evil.example'),adminEnv,{access:actor})).status,403);
     assert.equal((await previewAdmin(adminReq('/api/coaching/slot',slot),{...adminEnv,COACHING_BOOKINGS_ENABLED:'false'},{access:actor})).status,503);
     assert.equal((await previewAdmin(adminReq('/api/coaching/slot',slot),adminEnv,{access:actor})).status,200);
