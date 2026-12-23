@@ -9,7 +9,7 @@ export const coachingAdminJs=String.raw`(()=>{
   async function load(){
     const requestList=document.querySelector('#coaching-requests');
     const current=++version,[people,slotData,bookingData,notificationData,emailData,calendarModule]=await Promise.all([api('/api/finance/people'),api('/api/coaching/slots'),api('/api/coaching/bookings'),api('/api/coaching/notifications'),api('/api/coaching/email-status'),import('/coaching-calendar.js')]);if(current!==version||!form.isConnected)return;
-    const confirmed=await api('/api/coaching/requests').catch(()=>({requests:[]}));calendarModule.renderCoachingCalendar(calendar,confirmed.requests.filter(r=>r.status==='confirmed'&&r.bookingStatus!=='cancelled'&&r.startsAt).map(r=>({...r,calendarColors:true})),b=>b.instructorName+'；'+b.studentName);
+    const confirmed=await api('/api/coaching/requests').catch(()=>({requests:[]}));if(current!==version||!form.isConnected)return;calendarModule.renderCoachingCalendar(calendar,confirmed.requests.filter(r=>r.status==='confirmed'&&r.bookingStatus!=='cancelled'&&r.startsAt).map(r=>({...r,calendarColors:true})),b=>b.instructorName+'；'+b.studentName);
     notifications.replaceChildren();if(!notificationData.notifications.length)notifications.textContent='目前沒有通知。';
     for(const n of notificationData.notifications){const row=document.createElement('p'),label=document.createElement('span');label.textContent=(n.readAt?'':'未讀 · ')+(n.event==='reserved'?'新預約':'取消預約')+' · '+n.studentName+' / '+n.instructorName+' · '+time(n.startsAt);row.append(label);if(!n.readAt)row.append(' ',action('標記已讀',()=>api('/api/coaching/notification-read',post({id:n.id}))));notifications.append(row)}
     emailStatus.replaceChildren();const emailIntro=document.createElement('p');emailIntro.textContent=emailData.enabled?'寄信功能開關已開啟；仍需確認網域與排程。':'電子郵件尚未啟用，通知保留在佇列。';emailStatus.append(emailIntro);
@@ -28,6 +28,7 @@ export const coachingAdminJs=String.raw`(()=>{
   form.addEventListener('submit',async event=>{event.preventDefault();const button=form.querySelector('button'),value=form.elements.namedItem('startsAt').value;
     if(!/^\d{4}-\d{2}-\d{2}T\d{2}:00$/.test(value)){output.textContent='請選擇整點時段。';return}button.disabled=true;
     try{await api('/api/coaching/slot',post({instructorId:select.value,startsAt:Date.parse(value+':00+08:00'),enabled:true}));await load();output.textContent='時段已開放。'}catch(error){output.textContent=error.message}finally{button.disabled=false}});
+  document.addEventListener('coaching-bookings-changed',()=>{if(form.isConnected)load().catch(()=>{output.textContent='暫時無法更新個教資料，請稍後重試。'})});
   load().catch(error=>{output.textContent='無法載入個教管理：'+error.message});
   const refresh=()=>{if(!form.isConnected)return;load().catch(()=>{output.textContent='暫時無法更新個教資料，請稍後重試。'}).finally(()=>{if(form.isConnected)setTimeout(refresh,30000)})};setTimeout(refresh,30000);
 })();`;

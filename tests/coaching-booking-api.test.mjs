@@ -35,6 +35,9 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     sql.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES('grant','a','grant',1,'order','合成',?)").run(Date.now());
     sql.prepare("INSERT INTO coaching_credit_lots VALUES('grant',?)").run(startsAt+86400000);
     const response=await workerApi(siteReq('/api/coaching/reserve','a',{instructorId:'teacher',startsAt,topic:'合成上課內容'}),store,siteEnv);assert.equal(response.status,200);const booking=await response.json();
+    const requestEnv={...siteEnv,COACHING_REQUESTS_ENABLED:'true'};
+    assert.equal((await workerApi(siteReq('/api/coaching/reserve','a',{instructorId:'teacher',startsAt,topic:'合成上課內容'}),store,requestEnv)).status,409);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM coaching_bookings').get().n,1);
     assert.equal(sql.prepare('SELECT count(*) AS n FROM coaching_email_outbox').get().n,2);
     assert.equal((await previewAdmin(adminReq('/api/coaching/email-status'),adminEnv,{access:other})).status,403);
     const mailStatus=await (await previewAdmin(adminReq('/api/coaching/email-status'),adminEnv,{access:actor})).json();assert.equal(mailStatus.enabled,false);assert.equal(mailStatus.items.length,2);assert.ok(mailStatus.items.every(item=>item.status==='pending'));assert.doesNotMatch(JSON.stringify(mailStatus),/@example/);
@@ -54,7 +57,7 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     assert.equal((await previewAdmin(adminReq('/api/coaching/notification-read',{id:adminNotices[0].id}),adminEnv,{access:actor})).status,200);
     assert.equal((await workerApi(siteReq('/api/coaching/cancel','b',{id:booking.id}),store,siteEnv)).status,409);
     assert.equal((await previewAdmin(adminReq('/api/coaching/bookings'),adminEnv,{access:actor})).status,200);
-    assert.equal((await workerApi(siteReq('/api/coaching/cancel','a',{id:booking.id}),store,siteEnv)).status,200);
+    assert.equal((await workerApi(siteReq('/api/coaching/cancel','a',{id:booking.id}),store,requestEnv)).status,200);
     assert.equal(sql.prepare('SELECT count(*) AS n FROM coaching_email_outbox').get().n,4);
     assert.equal((await (await workerApi(siteReq('/api/instructor/coaching/notifications','teacher'),store,siteEnv)).json()).notifications.filter(n=>n.event==='cancelled').length,1);
     assert.equal((await (await workerApi(siteReq('/api/coaching/slots','a'),store,siteEnv)).json()).slots.length,1);
