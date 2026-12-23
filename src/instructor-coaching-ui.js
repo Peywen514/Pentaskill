@@ -7,7 +7,7 @@ export async function mountInstructorCoaching(panel,request,isCurrent=()=>true){
   const status=panel.querySelector('[role=status]'),notice=panel.querySelector('[data-notifications]'),list=panel.querySelector('[data-bookings]');
   const time=value=>new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
   function render(){
-    renderCoachingCalendar(panel.querySelector('[data-calendar]'),bookings.bookings.filter(b=>b.status!=='cancelled'),b=>b.studentName+' · '+({reserved:'已預約',completed:'已完成'}[b.status]??'處理中'));
+    renderCoachingCalendar(panel.querySelector('[data-calendar]'),bookings.bookings.filter(b=>b.status==='reserved'||b.status==='completed').map(b=>({...b,calendarColors:true})),b=>b.studentName+' · '+({reserved:'已預約',completed:'已完成'}[b.status]??'處理中'));
     notice.replaceChildren();if(!notifications.notifications.length)notice.textContent='目前沒有通知。';
     for(const n of notifications.notifications){const row=document.createElement('p'),text=document.createElement('span');text.textContent=(n.readAt?'':'未讀 · ')+(n.event==='reserved'?'新預約':'取消預約')+' · '+n.studentName+' · '+time(n.startsAt);row.append(text);
       if(!n.readAt){const button=document.createElement('button');button.type='button';button.textContent='標記已讀';button.addEventListener('click',async()=>{button.disabled=true;try{await request('/api/instructor/coaching/notification-read',{method:'POST',data:{id:n.id}});await reload()}catch(error){status.textContent=error.message;button.disabled=false}});row.append(' ',button)}notice.append(row)}

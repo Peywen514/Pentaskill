@@ -25,7 +25,7 @@ sqlite.exec(readFileSync(new URL('../migrations/0020_coaching_assignment_confirm
 if(coachingPreview){siteEnv.COACHING_REQUESTS_ENABLED='true';adminEnv.COACHING_REQUESTS_ENABLED='true'}
 if(coachingPreview){
   const now=Date.now(),teacher=await store.createUser({email:'teacher@example.test',name:'示範講師',password:'synthetic-only-123'},'instructor'),student=await store.createUser({email:'student@example.test',name:'合成學員',password:'synthetic-only-123'});
-  sqlite.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES('preview-grant',?,'grant',2,'preview-order','合成示範堂數',?)").run(student.id,now);
+  sqlite.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES('preview-grant',?,'grant',3,'preview-order','合成示範堂數',?)").run(student.id,now);
   sqlite.prepare("INSERT INTO coaching_credit_lots(grant_id,expires_at) VALUES('preview-grant',?)").run(coachingExpiry(now));
   const slot=sqlite.prepare('INSERT INTO coaching_slots VALUES(?,?,1,?,?)'),first=Math.ceil((now+96*3600000)/3600000)*3600000;
   slot.run(teacher.id,first,'preview-admin',now);slot.run(teacher.id,first+3600000,'preview-admin',now);
