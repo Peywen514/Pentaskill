@@ -32,7 +32,7 @@ export async function assignCoachingRequest(db,actor,input,now=Date.now()){
   if(!result.results.length)throw new AuthError('需求、講師或管理員狀態已變更',409);return {ok:true};
 }
 export async function confirmCoachingRequest(db,actor,input,now=Date.now()){
-  if(!/^[a-zA-Z0-9_-]{1,80}$/.test(input?.id??'')||!Number.isSafeInteger(input.startsAt)||!Number.isSafeInteger(input.endsAt)||input.startsAt<=now||input.endsAt<=input.startsAt||input.endsAt-input.startsAt>24*3600000)throw new AuthError('請填寫有效的上課開始與結束時間');
+  if(!/^[a-zA-Z0-9_-]{1,80}$/.test(input?.id??'')||!/^[a-zA-Z0-9_-]{1,80}$/.test(input?.grantId??'')||!Number.isSafeInteger(input.startsAt)||!Number.isSafeInteger(input.endsAt)||input.startsAt<=now||input.endsAt<=input.startsAt||input.endsAt-input.startsAt>24*3600000)throw new AuthError('請選擇堂數來源，並填寫有效的上課開始與結束時間');
   const bookingId=randomUUID();
   try{
     const [booking]=await db.batch([
@@ -45,6 +45,7 @@ export async function confirmCoachingRequest(db,actor,input,now=Date.now()){
         AND NOT EXISTS(SELECT 1 FROM coaching_bookings b LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id
           WHERE b.status='reserved' AND (b.instructor_id=i.id OR b.user_id=r.user_id) AND b.starts_at<? AND COALESCE(e.ends_at,b.starts_at+3600000)>?) RETURNING id`).bind(bookingId,input.startsAt,now,now,input.id,actor.id,actor.email,input.endsAt,input.startsAt),
       db.prepare('INSERT INTO coaching_booking_end_times(booking_id,ends_at) SELECT id,? FROM coaching_bookings WHERE id=?').bind(input.endsAt,bookingId),
+      db.prepare('INSERT INTO coaching_credit_allocations(booking_id,grant_id) SELECT id,? FROM coaching_bookings WHERE id=?').bind(input.grantId,bookingId),
       db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'reserve',1,id,?,'管理員確認個教',? FROM coaching_bookings WHERE id=?").bind(randomUUID(),actor.id,now,bookingId),
       db.prepare("UPDATE coaching_requests SET status='confirmed',booking_id=?,updated_at=? WHERE id=? AND status='pending' AND EXISTS(SELECT 1 FROM coaching_bookings WHERE id=?)").bind(bookingId,now,input.id,bookingId),
       db.prepare("INSERT INTO admin_audit(id,actor_id,action,target,detail,created_at) SELECT ?,?,'coaching.request.confirm',?,?,? WHERE changes()=1").bind(randomUUID(),actor.id,input.id,JSON.stringify({bookingId,startsAt:input.startsAt,endsAt:input.endsAt}),now),
@@ -54,5 +55,5 @@ export async function confirmCoachingRequest(db,actor,input,now=Date.now()){
         WHERE b.id=? ON CONFLICT(booking_id,recipient_id,event) DO NOTHING`).bind(now,bookingId)
     ]);
     if(!booking.results.length)throw new AuthError('需求、講師或時段狀態已變更，或上課時間衝突',409);return {id:bookingId};
-  }catch(error){if(error instanceof AuthError)throw error;if(/insufficient available credits|no valid credit for booking|UNIQUE constraint failed/i.test(String(error.message)))throw new AuthError('堂數不足、已到期或時間衝突',409);throw error}
+  }catch(error){if(error instanceof AuthError)throw error;if(/insufficient available credits|no valid credit for booking|UNIQUE constraint failed|FOREIGN KEY constraint failed/i.test(String(error.message)))throw new AuthError('所選堂數無法使用、已到期或時間衝突，請重新查詢',409);throw error}
 }

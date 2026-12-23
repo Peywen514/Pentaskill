@@ -13,12 +13,12 @@ test('管理員時間下限依台北時間更新，結束須晚於開始且送�
   }
   const root=new Node('root'),inputs=[];
   const events={};const document={querySelector:()=>root,createElement(tag){const n=new Node(tag);if(tag==='input')inputs.push(n);return n},addEventListener(name,fn){events[name]=fn},dispatchEvent(){}};
-  const fetch=async(path,options)=>{if(options?.method==='POST')posts++;return {ok:true,json:async()=>path.includes('people')?{people:[{id:'t',name:'講師',role:'instructor',active:true}]}:path.includes('request-course-sources')?{sources:[{courseVerified:false,remaining:3},{courseVerified:true,courseTitle:'合成錄播課程',instructorName:'示範講師',remaining:1}]}:{requests:[{id:'r',studentName:'合成學員',preferences:[],status:'pending',instructorId:'t',stage:'agreed'}]}}};
+  const fetch=async(path,options)=>{if(options?.method==='POST')posts++;return {ok:true,json:async()=>path.includes('people')?{people:[{id:'t',name:'講師',role:'instructor',active:true}]}:path.includes('request-course-sources')?{sources:[{grantId:'other',courseVerified:false,remaining:3,expiresAt:Date.parse('2027-06-01T00:00:00Z')},{grantId:'course',courseVerified:true,courseTitle:'合成錄播課程',instructorName:'示範講師',remaining:1,expiresAt:Date.parse('2027-06-01T00:00:00Z')}]}:{requests:[{id:'r',studentName:'合成學員',preferences:[],status:'pending',instructorId:'t',stage:'agreed'}]}}};
   runInNewContext(coachingRequestAdminJs,{document,fetch,Date:Clock,Intl,Option:class {constructor(label,value){this.textContent=label;this.value=value}},setInterval:()=>1,clearInterval(){},Event:class {}});
   await new Promise(resolve=>setImmediate(resolve));
   const [start,end]=inputs;assert.equal(start.min,'2027-01-01T00:00');assert.equal(end.min,start.min);
   const pending=root.children[1],row=pending.children[0],teacher=row.children[3].children[0],stage=row.children[4],confirm=row.children.at(-1);teacher.value='t';assert.equal(start.disabled,false);stage.value='in_progress';stage.events.change();assert.equal(start.disabled,true);assert.equal(end.disabled,true);assert.equal(confirm.disabled,true);stage.value='agreed';stage.events.change();assert.equal(start.disabled,false);
-  await row.children[1].onclick();const sourceText=row.children[2].children.map(n=>n.textContent);assert.match(sourceText[0],/錄播課程：合成錄播課程.*課程講師：示範講師/);assert.match(sourceText[1],/另有 3 堂尚未找到對應課程/);assert.match(sourceText[2],/不一定屬於上方課程/);
+  await row.children[1].onclick();const sourceSelect=row.children[2].children[0].children[0];assert.match(sourceSelect.children[1].textContent,/錄播課程：合成錄播課程.*講師：示範講師/);assert.match(sourceSelect.children[2].textContent,/尚未找到對應課程/);sourceSelect.value='course';
   start.value='2027-01-01T01:00';start.events.change();assert.equal(end.min,'2027-01-01T01:01');
   now=Date.parse('2026-12-31T17:00:30Z');start.events.focus();assert.equal(start.min,'2027-01-01T01:01');
   end.value='2027-01-01T02:00';

@@ -22,7 +22,7 @@ test('課程講師參考只顯示該學員有效剩餘堂數，核對已付款�
       INSERT INTO courses VALUES('course','{"instructorUserId":"t"}');INSERT INTO users VALUES('t','合成講師','instructor',1);`);
     const db={prepare(query){return {bind(...values){this.values=values;return this},async first(){return sql.prepare(query).get(...this.values)??null},async all(){return {results:sql.prepare(query).all(...this.values)}}}}};
     let data=await listRequestCourseSources(db,'r',1000);assert.equal(data.sources.length,2);
-    assert.deepEqual(data.sources[0],{remaining:1,expiresAt:2000,courseTitle:'合成課程',instructorName:'合成講師',courseVerified:true});
+    assert.deepEqual(data.sources[0],{grantId:'g',remaining:1,expiresAt:2000,courseTitle:'合成課程',instructorName:'合成講師',courseVerified:true});
     assert.equal(data.sources[1].courseVerified,false);assert.equal(data.sources[1].instructorName,null);
     sql.exec("UPDATE quote_test_course_entitlements SET revoked_at=1000 WHERE merchant_trade_no='order'");
     data=await listRequestCourseSources(db,'r',1000);assert.equal(data.sources[0].courseVerified,false);assert.equal(data.sources[0].instructorName,null);

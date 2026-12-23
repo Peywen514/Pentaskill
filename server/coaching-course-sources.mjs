@@ -19,7 +19,7 @@ export async function listRequestCourseSources(db,requestId,now=Date.now()){
     LEFT JOIN users i ON i.id=CASE WHEN json_valid(c.data) THEN json_extract(c.data,'$.instructorUserId') END
     WHERE r.id=? AND g.created_at<=? ORDER BY l.expires_at,g.created_at,g.id LIMIT 201`).bind(now,requestId,now).all();
   const lots=result.results.filter(r=>r.quantity>r.allocated);
-  return {sources:lots.slice(0,200).map(r=>({remaining:r.quantity-r.allocated,expiresAt:r.expires_at,
+  return {sources:lots.slice(0,200).map(r=>({grantId:r.id,remaining:r.quantity-r.allocated,expiresAt:r.expires_at,
     courseTitle:r.entitled_course_id?r.course_title:null,
     instructorName:r.entitled_course_id&&r.instructor_role==='instructor'&&r.instructor_active===1?r.instructor_name:null,
     courseVerified:!!r.entitled_course_id})),hasMore:result.results.length>200};
