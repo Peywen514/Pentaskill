@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {createCoachingRequest,listCoachingRequests,listCoachingRequestPage} from '../server/coaching-requests.mjs';
+import {createCoachingRequest,listCoachingRequests,listCoachingRequestPage,listCoachingRequestsByTime} from '../server/coaching-requests.mjs';
 
 test('時間意願保存多個選項，不建立預約或保留堂數，且只列出自己的資料',async()=>{
   const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON');
@@ -51,5 +51,9 @@ test('時間意願保存多個選項，不建立預約或保留堂數，且只�
   const otherPage=await listCoachingRequestPage(db,'b',new URLSearchParams());assert.equal(otherPage.requests.length,2);assert.ok(otherPage.requests.every(r=>!seen.includes(r.id)));
   const adminPage=await listCoachingRequestPage(db,null,new URLSearchParams());assert.equal(Object.hasOwn(adminPage.requests[0],'assignmentRevision'),true);
   for(const invalid of ['afterTime=1','afterId=x','afterTime=-1&afterId=x','afterTime=1&afterId=x&afterId=y','afterTime=9007199254740992&afterId=x'])await assert.rejects(listCoachingRequestPage(db,'a',new URLSearchParams(invalid)));
+  for(const [id,period] of [['time-evening','evening'],['time-morning','morning'],['time-afternoon','afternoon']]){insertRequest.run(id,30000,30000);insertPreference.run(id,'2028-01-01',period)}
+  const ordered=[];let number=1,result;do{result=await listCoachingRequestsByTime(db,'a',new URLSearchParams({page:String(number)}));assert.equal(result.page,number);assert.ok(result.requests.length<=10);ordered.push(...result.requests);number++}while(result.hasMore);
+  assert.equal(ordered.length,57);assert.deepEqual(ordered.slice(0,3).map(r=>r.id),['time-morning','time-afternoon','time-evening']);assert.equal(new Set(ordered.map(r=>r.id)).size,57);const keys=ordered.map(r=>r.preferences[0].day+({morning:'0',afternoon:'1',evening:'2'}[r.preferences[0].period]));assert.deepEqual(keys,[...keys].sort());
+  assert.equal((await listCoachingRequestsByTime(db,'b',new URLSearchParams())).requests.length,2);for(const invalid of ['page=0','page=-1','page=1.5','page=1&page=2','page=1000000'])await assert.rejects(listCoachingRequestsByTime(db,'a',new URLSearchParams(invalid)));
   sql.close();
 });

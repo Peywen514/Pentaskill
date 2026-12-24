@@ -49,6 +49,19 @@ export async function listCoachingRequestPage(db,userId,params){
   const requests=mapRequests(rows.results,userId),hasMore=requests.length>25;if(hasMore)requests.pop();const last=requests.at(-1);
   return {requests,hasMore,nextCursor:hasMore?{afterTime:last.createdAt,afterId:last.id}:null};
 }
+export async function listCoachingRequestsByTime(db,userId,params){
+  const raw=params.get('page')??'1';if(params.getAll('page').length>1||!/^[1-9]\d{0,5}$/.test(raw))throw new AuthError('頁數不正確');
+  const page=Number(raw),offset=(page-1)*10;
+  const rows=await db.prepare(`WITH selected AS (
+    SELECT r.id,MIN(p.day||CASE p.period WHEN 'morning' THEN '0' WHEN 'afternoon' THEN '1' ELSE '2' END) AS first_time
+    FROM coaching_requests r JOIN coaching_request_preferences p ON p.request_id=r.id
+    WHERE r.user_id=? GROUP BY r.id ORDER BY first_time ASC,r.id ASC LIMIT 11 OFFSET ?
+  ) SELECT r.id,r.user_id,r.topic,r.status,r.booking_id,r.created_at,u.name AS student_name,p.day,p.period,a.stage,a.revision AS assignment_revision,COALESCE(b.instructor_id,a.instructor_id) AS instructor_id,i.name AS instructor_name,b.starts_at,b.status AS booking_status,e.ends_at
+    FROM selected x JOIN coaching_requests r ON r.id=x.id JOIN users u ON u.id=r.user_id JOIN coaching_request_preferences p ON p.request_id=r.id
+    LEFT JOIN coaching_request_assignment a ON a.request_id=r.id LEFT JOIN coaching_bookings b ON b.id=r.booking_id LEFT JOIN users i ON i.id=COALESCE(b.instructor_id,a.instructor_id) LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id
+    ORDER BY x.first_time ASC,r.id ASC,p.day ASC,CASE p.period WHEN 'morning' THEN 0 WHEN 'afternoon' THEN 1 ELSE 2 END`).bind(userId,offset).all();
+  const requests=mapRequests(rows.results,userId),hasMore=requests.length>10;if(hasMore)requests.pop();return {requests,page,hasMore};
+}
 export async function assignCoachingRequest(db,actor,input,now=Date.now()){
   if(!/^[a-zA-Z0-9_-]{1,80}$/.test(input?.id??'')||!Object.hasOwn(input??{},'expectedRevision')||!(input.expectedRevision===null||(typeof input.expectedRevision==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(input.expectedRevision)))||!['unconfirmed','in_progress','agreed'].includes(input.stage)||!(input.instructorId===null||/^[a-zA-Z0-9_-]{1,80}$/.test(input.instructorId??''))||(input.stage==='agreed'&&!input.instructorId))throw new AuthError('請重新載入並填寫正確的安排資料');
   const revision=randomUUID();
