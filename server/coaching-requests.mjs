@@ -27,11 +27,15 @@ export async function createCoachingRequest(db,user,input,now=Date.now()){
 function mapRequests(rows,userId){
   const entries=new Map();for(const r of rows){if(!entries.has(r.id))entries.set(r.id,{id:r.id,studentName:r.student_name,topic:r.topic,status:r.status,stage:r.stage??'unconfirmed',...(userId?{}:{assignmentRevision:r.assignment_revision??null}),instructorId:r.instructor_id,instructorName:r.instructor_name,bookingId:r.booking_id,bookingStatus:r.booking_status,startsAt:r.starts_at,endsAt:r.ends_at,createdAt:r.created_at,preferences:[]});entries.get(r.id).preferences.push({day:r.day,period:r.period});}return [...entries.values()];
 }
-export async function listCoachingRequests(db,userId){
-  const rows=await db.prepare(`SELECT r.id,r.user_id,r.topic,r.status,r.booking_id,r.created_at,u.name AS student_name,p.day,p.period,a.stage,a.revision AS assignment_revision,COALESCE(b.instructor_id,a.instructor_id) AS instructor_id,i.name AS instructor_name,b.starts_at,b.status AS booking_status,e.ends_at FROM coaching_requests r JOIN users u ON u.id=r.user_id JOIN coaching_request_preferences p ON p.request_id=r.id LEFT JOIN coaching_request_assignment a ON a.request_id=r.id LEFT JOIN coaching_bookings b ON b.id=r.booking_id LEFT JOIN users i ON i.id=COALESCE(b.instructor_id,a.instructor_id) LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id WHERE (? IS NULL OR r.user_id=?) ORDER BY r.created_at DESC,r.id,p.day,p.period LIMIT 3001`).bind(userId??null,userId??null).all();
+export async function listCoachingRequests(db,userId,requestId=null){
+  const rows=await db.prepare(`SELECT r.id,r.user_id,r.topic,r.status,r.booking_id,r.created_at,u.name AS student_name,p.day,p.period,a.stage,a.revision AS assignment_revision,COALESCE(b.instructor_id,a.instructor_id) AS instructor_id,i.name AS instructor_name,b.starts_at,b.status AS booking_status,e.ends_at FROM coaching_requests r JOIN users u ON u.id=r.user_id JOIN coaching_request_preferences p ON p.request_id=r.id LEFT JOIN coaching_request_assignment a ON a.request_id=r.id LEFT JOIN coaching_bookings b ON b.id=r.booking_id LEFT JOIN users i ON i.id=COALESCE(b.instructor_id,a.instructor_id) LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id WHERE (? IS NULL OR r.user_id=?) AND (? IS NULL OR r.id=?) ORDER BY r.created_at DESC,r.id,p.day,p.period LIMIT 3001`).bind(userId??null,userId??null,requestId,requestId).all();
   // Do not return a partly loaded request at the row boundary.
   const hasMore=rows.results.length>3000;if(hasMore){const lastId=rows.results.at(-1).id;while(rows.results.at(-1)?.id===lastId)rows.results.pop()}
   return {requests:mapRequests(rows.results,userId),hasMore};
+}
+export async function getAdminCoachingRequest(db,id){
+  if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(id))throw new AuthError('意願編號不正確');
+  const result=await listCoachingRequests(db,null,id);if(!result.requests.length)throw new AuthError('找不到這筆意願',404);return {request:result.requests[0]};
 }
 // Keyset pagination is based on immutable creation time and ID, not mutable status.
 export async function listCoachingRequestPage(db,userId,params){

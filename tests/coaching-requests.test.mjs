@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {createCoachingRequest,listCoachingRequests,listCoachingRequestPage,listCoachingRequestsByTime} from '../server/coaching-requests.mjs';
+import {createCoachingRequest,listCoachingRequests,listCoachingRequestPage,listCoachingRequestsByTime,getAdminCoachingRequest} from '../server/coaching-requests.mjs';
 
 test('時間意願保存多個選項，不建立預約或保留堂數，且只列出自己的資料',async()=>{
   const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON');
@@ -43,6 +43,7 @@ test('時間意願保存多個選項，不建立預約或保留堂數，且只�
   // A newer one-option request shifts the 3000-row boundary into a 60-option request.
   insertRequest.run('newest',20000,20000);insertPreference.run('newest','2031-01-01','morning');
   const limited=await listCoachingRequests(db,'a');assert.equal(limited.hasMore,true);assert.ok(limited.requests.some(r=>r.id==='newest'));assert.ok(limited.requests.filter(r=>r.id.startsWith('bulk-')).every(r=>r.preferences.length===60));assert.equal(limited.requests.some(r=>r.id==='bulk-01'),false);
+  const single=await getAdminCoachingRequest(db,'bulk-01');assert.equal(single.request.id,'bulk-01');assert.equal(single.request.preferences.length,60);assert.equal(Object.hasOwn(single.request,'assignmentRevision'),true);await assert.rejects(getAdminCoachingRequest(db,'missing'),e=>e.status===404);await assert.rejects(getAdminCoachingRequest(db,'bad id'));
   assert.equal((await listCoachingRequests(db,'b')).hasMore,false);assert.equal((await listCoachingRequests(db)).hasMore,true);
   sql.exec("UPDATE coaching_requests SET created_at=12345 WHERE id LIKE 'bulk-%'");
   const seen=[],params=new URLSearchParams();let page;
