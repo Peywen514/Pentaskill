@@ -5,7 +5,21 @@ export const coachingAdminJs=String.raw`(()=>{
   const post=data=>({method:'POST',headers:{'Content-Type':'application/json','X-PentaSkill-Client':'admin'},body:JSON.stringify(data)});
   const time=value=>new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
   function action(label,handler){const button=document.createElement('button');button.type='button';button.textContent=label;button.addEventListener('click',async()=>{button.disabled=true;try{await handler();await load();output.textContent='已更新。'}catch(error){output.textContent=error.message;button.disabled=false}});return button}
-  let version=0,calendarVersion=0,bookingSelected=null,bookingPosition=0;
+  let version=0,calendarVersion=0,bookingSelected=null,bookingPage=1,bookingTotal=0,bookingBusy=false,bookingRefreshPending=false,bookingControls=[];
+  const bookingMessage=document.createElement('p');bookingMessage.setAttribute('role','status');bookingMessage.setAttribute('aria-live','polite');bookings.append(bookingMessage);
+  function setBookingControls(busy){if(bookingControls.length){bookingControls[0].disabled=busy||bookingPage<=1;bookingControls[1].disabled=busy||bookingPage>=bookingTotal}}
+  async function loadBooking(focus=true,page=bookingPage){
+    if(bookingBusy){if(focus)bookingRefreshPending=true;return}bookingBusy=true;setBookingControls(true);bookingMessage.textContent='載入預約中…';
+    try{const query=new URLSearchParams({page:String(page)});if(focus&&bookingSelected)query.set('focus',bookingSelected);const result=await api('/api/coaching/bookings-page?'+query);if(!form.isConnected)return;bookingPage=result.page;bookingTotal=result.total;bookingSelected=result.booking?.id??null;renderBooking(result.booking);bookingMessage.textContent=''}
+    catch{bookingMessage.textContent='預約暫時無法更新，請稍後重試。'}finally{bookingBusy=false;setBookingControls(false);if(bookingRefreshPending&&form.isConnected){bookingRefreshPending=false;loadBooking()}}
+  }
+  function renderBooking(b){
+    bookings.replaceChildren();bookingControls=[];if(!b){bookings.textContent='目前沒有預約。';bookings.append(bookingMessage);return}
+    const row=document.createElement('p'),label=document.createElement('span'),invalidEnd=(b.requiresEndTime&&!Number.isSafeInteger(b.endsAt))||(b.endsAt!=null&&(!Number.isSafeInteger(b.endsAt)||b.endsAt<=b.startsAt));label.textContent=time(b.startsAt)+(invalidEnd?' · 結束時間缺失或不正確，請核對':b.endsAt?' – '+time(b.endsAt):'')+' · '+b.studentName+' / '+b.instructorName+' · '+({reserved:'已預約',cancelled:'已取消',completed:'已確認上課'}[b.status]||'未知')+(b.refunded?' · 已退還堂數':'');row.append(label);
+    if(b.status==='reserved'){const btn=action('確認已上課',()=>{const reason=prompt('請輸入確認上課的依據');if(!reason||!reason.trim())throw Error('請輸入確認依據');return api('/api/coaching/complete',post({id:b.id,reason}))});btn.disabled=invalidEnd||Date.now()<(b.endsAt??b.startsAt+3600000);row.append(' ',btn)}
+    if(b.status==='completed'&&!b.refunded){const btn=action('退還堂數',()=>{const reason=prompt('請輸入退還堂數的原因');if(!reason||!reason.trim())throw Error('請輸入退還原因');return api('/api/coaching/refund',post({id:b.id,reason}))});row.append(' ',btn)}
+    const pager=document.createElement('div'),previous=document.createElement('button'),count=document.createElement('span'),next=document.createElement('button');pager.style.cssText='margin:12px 0';count.style.cssText='margin:0 12px';previous.type=next.type='button';previous.textContent='上一位';next.textContent='下一位';count.setAttribute('role','status');count.setAttribute('aria-live','polite');count.textContent=bookingPage+'/'+bookingTotal;pager.append(previous,count,next);bookingControls=[previous,next];previous.addEventListener('click',()=>{if(bookingPage>1)loadBooking(false,bookingPage-1)});next.addEventListener('click',()=>{if(bookingPage<bookingTotal)loadBooking(false,bookingPage+1)});bookings.append(row,pager,bookingMessage);
+  }
   const calendarLabel=b=>b.instructorName+'；'+b.studentName;
   async function loadCalendar(module){
     const onMonthChange=()=>{loadCalendar(module)};
@@ -16,7 +30,7 @@ export const coachingAdminJs=String.raw`(()=>{
   }
   async function load(){
     const requestList=document.querySelector('#coaching-requests');
-    const current=++version,[people,slotData,bookingData,notificationData,emailData,calendarModule]=await Promise.all([api('/api/finance/people'),api('/api/coaching/slots'),api('/api/coaching/bookings'),api('/api/coaching/notifications'),api('/api/coaching/email-status'),import('/coaching-calendar.js')]);if(current!==version||!form.isConnected)return;
+    loadBooking();const current=++version,[people,slotData,notificationData,emailData,calendarModule]=await Promise.all([api('/api/finance/people'),api('/api/coaching/slots'),api('/api/coaching/notifications'),api('/api/coaching/email-status'),import('/coaching-calendar.js')]);if(current!==version||!form.isConnected)return;
     let confirmed;try{confirmed=await api('/api/coaching/requests')}catch{confirmed=null}if(current!==version||!form.isConnected)return;if(confirmed)document.dispatchEvent(new CustomEvent('coaching-requests-updated',{detail:confirmed}));loadCalendar(calendarModule);
     const [instructorChanges,changeEmail]=await Promise.all([api('/api/coaching/instructor-changes').catch(()=>({notices:[]})),api('/api/coaching/instructor-change-email-status').catch(()=>null)]);if(current!==version||!form.isConnected)return;
     notifications.replaceChildren();if(!notificationData.notifications.length&&!instructorChanges.notices.length)notifications.textContent='目前沒有通知。';
@@ -30,14 +44,7 @@ export const coachingAdminJs=String.raw`(()=>{
     slots.replaceChildren();if(!slotData.slots.length)slots.textContent='目前沒有時段。';
     for(const slot of slotData.slots){const row=document.createElement('p'),label=document.createElement('span');label.textContent=slot.instructorName+' · '+time(slot.startsAt)+' · '+(slot.booked?'已預約':slot.enabled?'開放':'關閉');row.append(label);
       if(!slot.booked){const enabled=!slot.enabled;const btn=action(enabled?'重新開放':'關閉時段',()=>api('/api/coaching/slot',post({instructorId:slot.instructorId,startsAt:slot.startsAt,enabled})));row.append(' ',btn)}slots.append(row)}
-    bookings.replaceChildren();if(!bookingData.bookings.length)bookings.textContent='目前沒有預約。';const bookingRows=[];
-    for(const b of bookingData.bookings){const row=document.createElement('p'),label=document.createElement('span'),invalidEnd=(b.requiresEndTime&&!Number.isSafeInteger(b.endsAt))||(b.endsAt!=null&&(!Number.isSafeInteger(b.endsAt)||b.endsAt<=b.startsAt));label.textContent=time(b.startsAt)+(invalidEnd?' · 結束時間缺失或不正確，請核對':b.endsAt?' – '+time(b.endsAt):'')+' · '+b.studentName+' / '+b.instructorName+' · '+({reserved:'已預約',cancelled:'已取消',completed:'已確認上課'}[b.status]||'未知')+(b.refunded?' · 已退還堂數':'');row.append(label);
-      if(b.status==='reserved'){const btn=action('確認已上課',()=>{const reason=prompt('請輸入確認上課的依據');if(!reason||!reason.trim())throw Error('請輸入確認依據');return api('/api/coaching/complete',post({id:b.id,reason}))});btn.disabled=invalidEnd||Date.now()<(b.endsAt??b.startsAt+3600000);row.append(' ',btn)}
-      if(b.status==='completed'&&!b.refunded){const btn=action('退還堂數',()=>{const reason=prompt('請輸入退還堂數的原因');if(!reason||!reason.trim())throw Error('請輸入退還原因');return api('/api/coaching/refund',post({id:b.id,reason}))});row.append(' ',btn)}bookings.append(row);bookingRows.push({id:b.id,row})}
-    if(bookingRows.length){const pager=document.createElement('div'),previous=document.createElement('button'),count=document.createElement('span'),next=document.createElement('button');pager.style.cssText='margin:12px 0';count.style.cssText='margin:0 12px';previous.type=next.type='button';previous.textContent='上一位';next.textContent='下一位';count.setAttribute('role','status');count.setAttribute('aria-live','polite');pager.append(previous,count,next);bookings.append(pager);
-      const update=()=>{const index=bookingRows.findIndex(entry=>entry.id===bookingSelected);bookingPosition=index>=0?index:Math.min(bookingPosition,bookingRows.length-1);bookingSelected=bookingRows[bookingPosition].id;for(const entry of bookingRows)entry.row.hidden=entry.id!==bookingSelected;previous.disabled=bookingPosition===0;next.disabled=bookingPosition===bookingRows.length-1;count.textContent=(bookingPosition+1)+'/'+bookingRows.length+(bookingData.hasMore?'（僅載入 200 筆）':'')};
-      previous.addEventListener('click',()=>{if(bookingPosition>0){bookingSelected=bookingRows[bookingPosition-1].id;update()}});next.addEventListener('click',()=>{if(bookingPosition<bookingRows.length-1){bookingSelected=bookingRows[bookingPosition+1].id;update()}});update()}
-    if(slotData.hasMore||bookingData.hasMore)output.textContent='資料較多，僅顯示前 200 筆。';
+    if(slotData.hasMore)output.textContent='排班資料較多，僅顯示前 200 筆。';
   }
   form.addEventListener('submit',async event=>{event.preventDefault();const button=form.querySelector('button'),value=form.elements.namedItem('startsAt').value;
     if(!/^\d{4}-\d{2}-\d{2}T\d{2}:00$/.test(value)){output.textContent='請選擇整點時段。';return}button.disabled=true;
