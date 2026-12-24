@@ -10,10 +10,11 @@ export const coachingRequestAdminJs=String.raw`(()=>{
     let [data,people]=await Promise.all([api('/api/coaching/requests'),api('/api/finance/people')]);root.replaceChildren();
     const status=document.createElement('p'),filter=document.createElement('select'),pending=document.createElement('div'),archive=document.createElement('div');
     filter.add(new Option('全部講師（含未安排）','all'));filter.add(new Option('尚未安排','none'));for(const person of people.people.filter(p=>p.role==='instructor'&&p.active))filter.add(new Option(person.name,person.id));
-    const heading=document.createElement('h3'),empty=document.createElement('p'),limitWarning=document.createElement('p');heading.textContent='已確認備查';empty.textContent='沒有符合的待處理意願。';limitWarning.setAttribute('role','status');root.append(filter,pending,empty,heading,archive,status,limitWarning);
-    const pendingRows=new Map(),confirmedHere=new Set();
+    const heading=document.createElement('h3'),empty=document.createElement('p'),limitWarning=document.createElement('p'),pager=document.createElement('div'),previous=document.createElement('button'),count=document.createElement('span'),next=document.createElement('button');heading.textContent='已確認備查';empty.textContent='沒有符合的待處理意願。';limitWarning.setAttribute('role','status');pager.style.cssText='margin:12px 0';count.style.cssText='margin:0 12px';previous.type=next.type='button';previous.textContent='上一位';next.textContent='下一位';count.setAttribute('role','status');count.setAttribute('aria-live','polite');pager.append(previous,count,next);root.append(filter,pending,pager,empty,heading,archive,status,limitWarning);
+    const pendingRows=new Map(),confirmedHere=new Set();let selectedId=null,position=0,matching=[];
     const matches=instructorId=>filter.value==='all'||(filter.value==='none'?!instructorId:instructorId===filter.value);
-    function updateVisibility(){let visible=false;for(const entry of pendingRows.values()){entry.row.hidden=!matches(entry.filterInstructor);if(!entry.row.hidden)visible=true}empty.hidden=visible}
+    function updateVisibility(){matching=[...pendingRows.entries()].filter(([,entry])=>matches(entry.filterInstructor));const found=matching.findIndex(([id])=>id===selectedId);position=found>=0?found:Math.min(position,Math.max(0,matching.length-1));selectedId=matching[position]?.[0]??null;for(const [id,entry] of pendingRows)entry.row.hidden=id!==selectedId;empty.hidden=matching.length>0;pager.hidden=matching.length===0;previous.disabled=position===0;next.disabled=position>=matching.length-1;count.textContent=matching.length?(position+1)+'/'+matching.length+(data.hasMore?'（僅目前載入的意願）':''):'0/0'}
+    previous.onclick=()=>{if(position>0){selectedId=matching[position-1][0];updateVisibility()}};next.onclick=()=>{if(position<matching.length-1){selectedId=matching[position+1][0];updateVisibility()}};
     function display(refresh=false){archive.replaceChildren();limitWarning.textContent=data.hasMore?'資料較多，目前僅顯示部分完整意願；待處理、備查與行事曆可能不完整，請勿以此判斷全部安排。':'';
       if(refresh){const current=new Map(data.requests.map(item=>[item.id,item]));for(const [id,entry] of pendingRows){const latest=current.get(id);if(!latest&&data.hasMore)entry.markStale('這筆意願不在目前更新範圍，請重新核對。');else if(latest&&(latest.status!=='pending'||latest.assignmentRevision!==entry.item.assignmentRevision))entry.markStale('這筆意願已有更新，請重新核對。');if(latest?.status==='pending')entry.filterInstructor=latest.instructorId}}
       for(const item of data.requests){if(item.status==='confirmed'&&!matches(item.instructorId))continue;
@@ -35,7 +36,7 @@ export const coachingRequestAdminJs=String.raw`(()=>{
         const a=document.createElement('label'),b=document.createElement('label'),teacherLabel=document.createElement('label'),hint=document.createElement('p');hint.textContent='與學員及講師確認後，選擇「已確認」並儲存安排；填妥時間並確認課程後，預約才會成立並保留一堂。';teacherLabel.textContent='安排講師';teacherLabel.append(teacher);a.textContent='實際開始時間（台北）';a.append(start);b.textContent='實際結束時間（台北）';b.append(end);row.append(teacherLabel,stage,' ',save,hint,a,b,stepHint,reload,confirm,rowStatus,notice);pending.append(row);pendingRows.set(item.id,{item,notice,row,markStale,filterInstructor:item.instructorId});
       }
       updateVisibility();if(!archive.children.length)archive.textContent='目前沒有已確認課程。';
-    }refreshArchive=next=>{data=next;if(!archive.querySelector?.('details[open]'))display(true)};filter.onchange=()=>display();display();
+    }refreshArchive=next=>{data=next;if(!archive.querySelector?.('details[open]'))display(true)};filter.onchange=()=>{selectedId=null;position=0;display()};display();
   }
   load().catch(()=>{root.textContent='時間意願暫時無法載入。'});timer=setInterval(()=>{if(!root.isConnected)clearInterval(timer)},30000);
 })();`;
