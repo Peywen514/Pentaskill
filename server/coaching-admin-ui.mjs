@@ -5,11 +5,19 @@ export const coachingAdminJs=String.raw`(()=>{
   const post=data=>({method:'POST',headers:{'Content-Type':'application/json','X-PentaSkill-Client':'admin'},body:JSON.stringify(data)});
   const time=value=>new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
   function action(label,handler){const button=document.createElement('button');button.type='button';button.textContent=label;button.addEventListener('click',async()=>{button.disabled=true;try{await handler();await load();output.textContent='已更新。'}catch(error){output.textContent=error.message;button.disabled=false}});return button}
-  let version=0;
+  let version=0,calendarVersion=0;
+  const calendarLabel=b=>b.instructorName+'；'+b.studentName;
+  async function loadCalendar(module){
+    const onMonthChange=()=>{loadCalendar(module)};
+    if(!calendar._coachingCalendar)module.renderCoachingCalendar(calendar,[],calendarLabel,onMonthChange);
+    const state=calendar._coachingCalendar,month=String(state.year).padStart(4,'0')+'-'+String(state.month).padStart(2,'0'),current=++calendarVersion,loading=document.createElement('p');loading.textContent='正在載入本月課程…';calendar.append(loading);
+    try{const result=await api('/api/coaching/calendar?month='+encodeURIComponent(month));if(current!==calendarVersion||!form.isConnected)return;module.renderCoachingCalendar(calendar,result.bookings.map(b=>({...b,calendarColors:true})),calendarLabel,onMonthChange);if(result.hasMore){const warning=document.createElement('p');warning.textContent='本月課程資料過多，行事曆僅顯示前 1000 筆，請勿視為完整。';calendar.append(warning)}}
+    catch{if(current!==calendarVersion||!form.isConnected)return;module.renderCoachingCalendar(calendar,[],calendarLabel,onMonthChange);const warning=document.createElement('p');warning.textContent='本月課程暫時無法載入，請稍後重試；此畫面不代表沒有課程。';calendar.append(warning)}
+  }
   async function load(){
     const requestList=document.querySelector('#coaching-requests');
     const current=++version,[people,slotData,bookingData,notificationData,emailData,calendarModule]=await Promise.all([api('/api/finance/people'),api('/api/coaching/slots'),api('/api/coaching/bookings'),api('/api/coaching/notifications'),api('/api/coaching/email-status'),import('/coaching-calendar.js')]);if(current!==version||!form.isConnected)return;
-    let confirmed;try{confirmed=await api('/api/coaching/requests')}catch{confirmed=null}if(current!==version||!form.isConnected)return;if(confirmed){document.dispatchEvent(new CustomEvent('coaching-requests-updated',{detail:confirmed}));calendarModule.renderCoachingCalendar(calendar,confirmed.requests.filter(r=>r.status==='confirmed'&&r.bookingStatus!=='cancelled'&&r.startsAt).map(r=>({...r,calendarColors:true})),b=>b.instructorName+'；'+b.studentName);if(confirmed.hasMore){const warning=document.createElement('p');warning.textContent='意願紀錄較多，行事曆可能不完整，請勿以此判斷全部安排。';calendar.append(warning)}}
+    let confirmed;try{confirmed=await api('/api/coaching/requests')}catch{confirmed=null}if(current!==version||!form.isConnected)return;if(confirmed)document.dispatchEvent(new CustomEvent('coaching-requests-updated',{detail:confirmed}));loadCalendar(calendarModule);
     const [instructorChanges,changeEmail]=await Promise.all([api('/api/coaching/instructor-changes').catch(()=>({notices:[]})),api('/api/coaching/instructor-change-email-status').catch(()=>null)]);if(current!==version||!form.isConnected)return;
     notifications.replaceChildren();if(!notificationData.notifications.length&&!instructorChanges.notices.length)notifications.textContent='目前沒有通知。';
     for(const n of instructorChanges.notices){const row=document.createElement('p'),label=document.createElement('span');label.textContent=(n.id?(n.readAt?'已讀 · ':'未讀 · '):'')+'講師變更 · '+n.studentName+' · '+time(n.startsAt)+' · 更換為 '+n.newInstructor+' 老師';row.append(label);if(n.id&&!n.readAt)row.append(' ',action('標記已讀',()=>api('/api/coaching/instructor-change-read',post({id:n.id}))));notifications.append(row)}

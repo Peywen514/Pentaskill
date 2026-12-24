@@ -20,6 +20,11 @@ test('行事曆以台北日期顯示資料，切換月份並以文字呈現名�
   }finally{if(original===undefined)delete globalThis.document;else globalThis.document=original}
 });
 
+test('按月載入模式切換月份時清除舊課程並要求新月份',()=>{
+  const original=globalThis.document;class Node{constructor(){this.children=[];this.style={};this.events={};this.textContent=''}setAttribute(){}append(...items){this.children.push(...items)}replaceChildren(){this.children=[]}addEventListener(name,fn){this.events[name]=fn}}
+  try{globalThis.document={createElement:()=>new Node()};const root=new Node();root._coachingCalendar={year:2026,month:12};let called;renderCoachingCalendar(root,[{startsAt:Date.parse('2026-12-28T10:00:00+08:00'),name:'舊資料'}],e=>e.name,(year,month)=>{called=[year,month]});assert.ok(JSON.stringify(root.children).includes('舊資料'));root.children[0].children.at(-1).events.click();assert.deepEqual(called,[2027,1]);assert.equal(root._coachingCalendar.entries.length,0);assert.ok(!JSON.stringify(root.children).includes('舊資料'));}finally{if(original===undefined)delete globalThis.document;else globalThis.document=original}
+});
+
 test('台北時間上午、下午、晚上的已確認課程顯示文字、顏色及結束時間',()=>{
   const original=globalThis.document;
   class Node{constructor(){this.children=[];this.style={};this.events={};this.textContent=''}setAttribute(){}append(...items){this.children.push(...items)}replaceChildren(){this.children=[]}addEventListener(name,fn){this.events[name]=fn}}

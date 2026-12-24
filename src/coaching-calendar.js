@@ -1,13 +1,13 @@
 // Shared calendar rendering. Entries must already be filtered by the server for the current role.
-export function renderCoachingCalendar(root,entries,labelFor){
+export function renderCoachingCalendar(root,entries,labelFor,onMonthChange){
   const parts=value=>Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(value)).filter(x=>x.type!=='literal').map(x=>[x.type,Number(x.value)]));
   if(!root._coachingCalendar){const today=parts(Date.now());root._coachingCalendar={year:today.year,month:today.month};}
-  const state=root._coachingCalendar;state.entries=entries;state.labelFor=labelFor;
+  const state=root._coachingCalendar;state.entries=entries;state.labelFor=labelFor;state.onMonthChange=onMonthChange;
   function draw(){
     root.replaceChildren();
     const nav=document.createElement('div'),previous=document.createElement('button'),next=document.createElement('button'),title=document.createElement('strong');
     previous.type=next.type='button';previous.textContent='上個月';next.textContent='下個月';title.textContent=state.year+' 年 '+state.month+' 月';
-    const move=delta=>{const d=new Date(Date.UTC(state.year,state.month-1+delta,1));state.year=d.getUTCFullYear();state.month=d.getUTCMonth()+1;draw()};
+    const move=delta=>{const d=new Date(Date.UTC(state.year,state.month-1+delta,1));state.year=d.getUTCFullYear();state.month=d.getUTCMonth()+1;if(state.onMonthChange)state.entries=[];draw();state.onMonthChange?.(state.year,state.month)};
     previous.addEventListener('click',()=>move(-1));next.addEventListener('click',()=>move(1));nav.append(previous,' ',title,' ',next);root.append(nav);
     if(state.entries.some(entry=>entry.calendarColors)){const legend=document.createElement('p');legend.textContent='依開始時間分類：上午（紅色）、下午（藍色）、晚上（綠色）｜台北時間';root.append(legend)}
     const grid=document.createElement('div');grid.setAttribute('role','grid');grid.setAttribute('aria-label',title.textContent+'個教行事曆（台北時間）');grid.style.cssText='display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:12px 0';

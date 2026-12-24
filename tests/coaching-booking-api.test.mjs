@@ -32,6 +32,8 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     assert.equal((await previewAdmin(adminReq('/api/coaching/slot',slot),adminEnv,{access:other})).status,403);
     assert.equal((await previewAdmin(adminReq('/api/coaching/request-course-sources?id=synthetic'),adminEnv,{access:other})).status,403);
     assert.equal((await previewAdmin(adminReq('/api/coaching/request?id=synthetic'),{...adminEnv,COACHING_REQUESTS_ENABLED:'true'},{access:other})).status,403);
+    assert.equal((await previewAdmin(adminReq('/api/coaching/calendar?month=2027-01'),{...adminEnv,COACHING_REQUESTS_ENABLED:'true'},{access:other})).status,403);
+    assert.equal((await previewAdmin(adminReq('/api/coaching/calendar?month=2027-01'),adminEnv,{access:actor})).status,503);
     assert.equal((await previewAdmin(adminReq('/api/coaching/request?id=synthetic'),adminEnv,{access:actor})).status,503);
     assert.equal((await previewAdmin(adminReq('/api/coaching/request-course-sources?id=synthetic'),adminEnv,{access:actor})).status,503);
     const change={id:'b',expectedInstructorId:'teacher',instructorId:'teacher2',reason:'synthetic'};

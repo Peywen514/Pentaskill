@@ -47,6 +47,16 @@ export async function listAdminCoachingBookings(db){
     FROM coaching_bookings b JOIN users s ON s.id=b.user_id JOIN users i ON i.id=b.instructor_id ORDER BY b.starts_at DESC,b.id DESC LIMIT 201`).all();
   return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,topic:r.topic,status:r.status,studentName:r.student_name,instructorName:r.instructor_name,refunded:!!r.refunded})),hasMore:rows.results.length>200};
 }
+export async function listAdminCoachingCalendar(db,month){
+  if(typeof month!=='string'||!/^(?:19[7-9]\d|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(month))throw new AuthError('月份格式不正確');
+  const [year,number]=month.split('-').map(Number),start=Date.UTC(year,number-1,1)-8*3600000,end=Date.UTC(year,number,1)-8*3600000;
+  const rows=await db.prepare(`SELECT b.id,b.starts_at,e.ends_at,b.status,s.name AS student_name,i.name AS instructor_name
+    FROM coaching_bookings b JOIN users s ON s.id=b.user_id JOIN users i ON i.id=b.instructor_id
+    LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id
+    WHERE b.starts_at>=? AND b.starts_at<? AND b.status IN ('reserved','completed')
+    ORDER BY b.starts_at,b.id LIMIT 1001`).bind(start,end).all();
+  return {month,bookings:rows.results.slice(0,1000).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,status:r.status,studentName:r.student_name,instructorName:r.instructor_name})),hasMore:rows.results.length>1000};
+}
 export async function listAdminCoachingSlots(db,now=Date.now()){
   const rows=await db.prepare(`SELECT s.instructor_id,s.starts_at,s.enabled,u.name,EXISTS(SELECT 1 FROM coaching_bookings b
     WHERE b.instructor_id=s.instructor_id AND b.starts_at=s.starts_at AND b.status='reserved') AS booked
