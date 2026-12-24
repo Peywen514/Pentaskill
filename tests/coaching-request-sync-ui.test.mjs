@@ -23,6 +23,9 @@ test('學員意願自動更新不覆蓋草稿，舊回應不覆蓋新狀態，�
     day.value=new Date(Date.now()+8*3600000+6*86400000).toISOString().slice(0,10);day.events.change();check.checked=true;topic.value='保留的草稿';add.onclick();failPost=true;await form.onsubmit({preventDefault(){}});assert.equal(posts,2);assert.match(status.textContent,/無法確認是否送出.*重試相同內容/);assert.equal(topic.value,'保留的草稿');assert.equal(choices.children.length,1);assert.notEqual(sent[0],sent[1]);assert.doesNotMatch(JSON.stringify([...stored.values()]),/保留的草稿/);
     const savedDay=day.value;sections=0;const reopened=new Node();await mountCoachingRequests(reopened,request,()=>true,'synthetic-student');await new Promise(resolve=>setImmediate(resolve));day.value=savedDay;day.events.change();check.checked=true;topic.value='保留的草稿';add.onclick();
     await form.onsubmit({preventDefault(){}});assert.equal(sent[2],sent[1]);failPost=false;await form.onsubmit({preventDefault(){}});assert.equal(sent[3],sent[1]);assert.equal(stored.size,0);
+    for(let i=0;i<60;i++){day.value=new Date(Date.now()+8*3600000+(10+i)*86400000).toISOString().slice(0,10);day.events.change();check.checked=true;add.onclick()}
+    assert.equal(choices.children.length,60);day.value=new Date(Date.now()+8*3600000+80*86400000).toISOString().slice(0,10);day.events.change();check.checked=true;add.onclick();assert.equal(choices.children.length,60);assert.equal(check.checked,true);assert.match(status.textContent,/最多加入 60/);
+    choices.children[0].children[1].onclick();add.onclick();assert.equal(choices.children.length,60);assert.equal(check.checked,false);
     const cancel=reopened.children[1].children[4].children[0].children.at(-1);await cancel.onclick();assert.equal(cancelled,true);assert.equal(cancel.disabled,true);assert.match(status.textContent,/預約已取消.*畫面暫時無法更新/);
   }finally{globalThis.document=savedDocument;globalThis.setTimeout=savedTimer;globalThis.confirm=savedConfirm;globalThis.sessionStorage=savedStorage}
 });
