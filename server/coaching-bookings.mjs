@@ -50,17 +50,18 @@ export async function listAdminCoachingBookings(db,useEndTimes=false){
   return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,requiresEndTime:!!r.requires_end_time,topic:r.topic,status:r.status,studentName:r.student_name,instructorName:r.instructor_name,refunded:!!r.refunded})),hasMore:rows.results.length>200};
 }
 export async function listAdminCoachingBookingPage(db,params,useEndTimes=false){
-  const raw=params.get('page')??'1',focus=params.get('focus');
-  if(params.getAll('page').length>1||params.getAll('focus').length>1||!/^[1-9]\d{0,8}$/.test(raw)||(focus!==null&&!validId(focus)))throw new AuthError('頁數或預約編號不正確');
-  const rows=await db.prepare(`WITH ordered AS (SELECT id,ROW_NUMBER() OVER (ORDER BY starts_at DESC,id DESC) AS position FROM coaching_bookings),
-    totals AS (SELECT COUNT(*) AS total FROM ordered), chosen AS (SELECT id,position FROM ordered WHERE position=COALESCE((SELECT position FROM ordered WHERE id=?),MIN(?,MAX(1,(SELECT total FROM totals)))))
-    SELECT totals.total,chosen.position,b.id,b.starts_at,b.topic,b.status,s.name AS student_name,i.name AS instructor_name,
+  const raw=params.get('page')??'1',focus=params.get('focus'),view=params.get('view')??'current';
+  if(params.getAll('page').length>1||params.getAll('focus').length>1||params.getAll('view').length>1||!/^[1-9]\d{0,8}$/.test(raw)||(focus!==null&&!validId(focus))||!['current','completed'].includes(view))throw new AuthError('頁數、分類或預約編號不正確');
+  const rows=await db.prepare(`WITH ordered AS (SELECT id,ROW_NUMBER() OVER (ORDER BY starts_at DESC,id DESC) AS position FROM coaching_bookings WHERE ${view==='completed'?"status='completed'":"status IN ('reserved','cancelled')"}),
+    totals AS (SELECT COUNT(*) AS total FROM ordered), target AS (SELECT COALESCE((SELECT CAST((position-1)/5 AS INTEGER)+1 FROM ordered WHERE id=?),MIN(?,MAX(1,CAST((total+4)/5 AS INTEGER)))) AS page FROM totals),
+    chosen AS (SELECT id,position FROM ordered WHERE position BETWEEN ((SELECT page FROM target)-1)*5+1 AND (SELECT page FROM target)*5)
+    SELECT totals.total,target.page,chosen.position,b.id,b.starts_at,b.topic,b.status,s.name AS student_name,i.name AS instructor_name,
     ${useEndTimes?"(SELECT ends_at FROM coaching_booking_end_times WHERE booking_id=b.id)":"NULL"} AS ends_at,
     ${useEndTimes?"EXISTS(SELECT 1 FROM coaching_requests WHERE booking_id=b.id)":"0"} AS requires_end_time,
     EXISTS(SELECT 1 FROM coaching_credit_ledger r WHERE r.reference_id=b.id AND r.kind='refund') AS refunded
-    FROM totals LEFT JOIN chosen ON 1=1 LEFT JOIN coaching_bookings b ON b.id=chosen.id LEFT JOIN users s ON s.id=b.user_id LEFT JOIN users i ON i.id=b.instructor_id`).bind(focus,Number(raw)).all();
-  const r=rows.results[0],booking=r.id?{id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,requiresEndTime:!!r.requires_end_time,topic:r.topic,status:r.status,studentName:r.student_name,instructorName:r.instructor_name,refunded:!!r.refunded}:null;
-  return {booking,page:r.position??1,total:r.total};
+    FROM totals CROSS JOIN target LEFT JOIN chosen ON 1=1 LEFT JOIN coaching_bookings b ON b.id=chosen.id LEFT JOIN users s ON s.id=b.user_id LEFT JOIN users i ON i.id=b.instructor_id ORDER BY chosen.position`).bind(focus,Number(raw)).all();
+  const first=rows.results[0],bookings=rows.results.filter(r=>r.id).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,requiresEndTime:!!r.requires_end_time,topic:r.topic,status:r.status,studentName:r.student_name,instructorName:r.instructor_name,refunded:!!r.refunded}));
+  return {bookings,page:first.page,total:first.total,pages:Math.ceil(first.total/5),view};
 }
 export async function listAdminCoachingCalendar(db,month){
   if(typeof month!=='string'||!/^(?:19[7-9]\d|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(month))throw new AuthError('月份格式不正確');

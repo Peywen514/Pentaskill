@@ -10,6 +10,8 @@ import {workerApi} from '../server/worker.mjs';
 import {isolatedAdmin} from '../server/admin-isolated.mjs';
 import {previewAdmin} from '../server/cloud-preview-admin.mjs';
 import {coachingExpiry} from '../server/coaching-credits.mjs';
+import {assignCoachingRequest,confirmCoachingRequest} from '../server/coaching-requests.mjs';
+import {completeCoaching} from '../server/coaching-bookings.mjs';
 
 const sitePort=Number(process.argv[2]??4193),adminPort=Number(process.argv[3]??4194),siteOrigin=`http://127.0.0.1:${sitePort}`,adminOrigin=`http://127.0.0.1:${adminPort}`;
 const coachingPreview=process.argv[4]==='coaching';
@@ -34,8 +36,9 @@ if(coachingPreview){siteEnv.COACHING_REQUESTS_ENABLED='true';adminEnv.COACHING_R
 if(coachingPreview){
   const now=Date.now(),teacher=await store.createUser({email:'teacher@example.test',name:'示範講師',password:'synthetic-only-123'},'instructor'),student=await store.createUser({email:'student@example.test',name:'合成學員',password:'synthetic-only-123'});
   await store.createUser({email:'teacher2@example.test',name:'第二位示範講師',password:'synthetic-only-123'},'instructor');
-  sqlite.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES('preview-grant',?,'grant',3,'preview-order','合成示範堂數',?)").run(student.id,now);
-  sqlite.prepare("INSERT INTO coaching_credit_lots(grant_id,expires_at) VALUES('preview-grant',?)").run(coachingExpiry(now));
+  const bookingDemo=process.argv[7]==='booking-demo',grantTime=bookingDemo?now-10*86400000:now;
+  sqlite.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES('preview-grant',?,'grant',?,'preview-order','合成示範堂數',?)").run(student.id,bookingDemo?12:3,grantTime);
+  sqlite.prepare("INSERT INTO coaching_credit_lots(grant_id,expires_at) VALUES('preview-grant',?)").run(coachingExpiry(grantTime));
   const slot=sqlite.prepare('INSERT INTO coaching_slots VALUES(?,?,1,?,?)'),first=Math.ceil((now+96*3600000)/3600000)*3600000;
   slot.run(teacher.id,first,'preview-admin',now);slot.run(teacher.id,first+3600000,'preview-admin',now);
   if(process.argv[5]==='course-demo'){
@@ -52,6 +55,16 @@ if(coachingPreview){
   if(process.argv[6]==='page-demo'){
     const insert=sqlite.prepare("INSERT INTO coaching_requests VALUES(?,?,?,'pending',NULL,?,?)"),preference=sqlite.prepare('INSERT INTO coaching_request_preferences VALUES(?,?,?)');
     for(let n=0;n<26;n++){const id='synthetic-page-'+String(n).padStart(2,'0'),created=now-n-1,day=new Date(now+8*3600000+(n+5)*86400000).toISOString().slice(0,10);insert.run(id,student.id,'合成分頁示例 '+(n+1),created,created);preference.run(id,day,'morning')}
+  }
+  if(bookingDemo){
+    if(process.argv[6]!=='page-demo')throw Error('Booking demo requires page-demo');
+    const admin={id:'preview-admin',email:'admin@example.test'},operationTime=now-8*86400000;
+    for(let n=0;n<8;n++){
+      const id='synthetic-page-'+String(n).padStart(2,'0'),historical=n<2,startsAt=historical?now-6*86400000+n*10800000:now+5*86400000+(n-2)*10800000;
+      const assignment=await assignCoachingRequest(db,admin,{id,instructorId:teacher.id,stage:'agreed',expectedRevision:null},operationTime);
+      const booking=await confirmCoachingRequest(db,admin,{id,instructorId:teacher.id,expectedRevision:assignment.revision,startsAt,endsAt:startsAt+7200000},operationTime);
+      if(historical)await completeCoaching(db,admin,{id:booking.id,reason:'合成資料：已完成課程'},now,true);
+    }
   }
   console.log('Synthetic coaching preview: student@example.test or teacher@example.test / synthetic-only-123 (memory only).');
 }
