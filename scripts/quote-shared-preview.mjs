@@ -36,8 +36,9 @@ if(coachingPreview){siteEnv.COACHING_REQUESTS_ENABLED='true';adminEnv.COACHING_R
 if(coachingPreview){
   const now=Date.now(),teacher=await store.createUser({email:'teacher@example.test',name:'示範講師',password:'synthetic-only-123'},'instructor'),student=await store.createUser({email:'student@example.test',name:'合成學員',password:'synthetic-only-123'});
   await store.createUser({email:'teacher2@example.test',name:'第二位示範講師',password:'synthetic-only-123'},'instructor');
-  const bookingDemo=process.argv[7]==='booking-demo',grantTime=bookingDemo?now-10*86400000:now;
-  sqlite.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES('preview-grant',?,'grant',?,'preview-order','合成示範堂數',?)").run(student.id,bookingDemo?12:3,grantTime);
+  const bookingDemo=process.argv[7]==='booking-demo',longBookingDemo=process.argv[8]==='student-booking-pages-demo',grantTime=bookingDemo?now-10*86400000:now;
+  if(longBookingDemo&&(!bookingDemo||process.argv[6]!=='page-demo'))throw Error('Student booking pages demo requires booking-demo and page-demo');
+  sqlite.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES('preview-grant',?,'grant',?,'preview-order','合成示範堂數',?)").run(student.id,longBookingDemo?20:bookingDemo?12:3,grantTime);
   sqlite.prepare("INSERT INTO coaching_credit_lots(grant_id,expires_at) VALUES('preview-grant',?)").run(coachingExpiry(grantTime));
   const slot=sqlite.prepare('INSERT INTO coaching_slots VALUES(?,?,1,?,?)'),first=Math.ceil((now+96*3600000)/3600000)*3600000;
   slot.run(teacher.id,first,'preview-admin',now);slot.run(teacher.id,first+3600000,'preview-admin',now);
@@ -59,7 +60,7 @@ if(coachingPreview){
   if(bookingDemo){
     if(process.argv[6]!=='page-demo')throw Error('Booking demo requires page-demo');
     const admin={id:'preview-admin',email:'admin@example.test'},operationTime=now-8*86400000;
-    for(let n=0;n<9;n++){
+    for(let n=0;n<(longBookingDemo?14:9);n++){
       const id='synthetic-page-'+String(n).padStart(2,'0'),historical=n<3,startsAt=historical?now-6*86400000+n*10800000:now+5*86400000+(n-3)*10800000;
       const assignment=await assignCoachingRequest(db,admin,{id,instructorId:teacher.id,stage:'agreed',expectedRevision:null},operationTime);
       const booking=await confirmCoachingRequest(db,admin,{id,instructorId:teacher.id,expectedRevision:assignment.revision,startsAt,endsAt:startsAt+7200000},operationTime);

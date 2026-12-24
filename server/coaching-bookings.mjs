@@ -17,6 +17,14 @@ export async function listOwnCoachingBookings(db,user,useEndTimes=false){
     WHERE b.user_id=? ORDER BY b.starts_at DESC,b.id DESC LIMIT 201`).bind(user.id).all();
   return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,topic:r.topic,status:r.status,instructorName:r.instructor_name})),hasMore:rows.results.length>200};
 }
+export async function listOwnCoachingBookingPage(db,user,params){
+  const raw=params.get('page')??'1',focus=params.get('focus');if(!validId(user?.id)||params.getAll('page').length>1||params.getAll('focus').length>1||!/^[1-9]\d{0,8}$/.test(raw)||(focus!==null&&!validId(focus)))throw new AuthError('頁數或預約編號不正確');
+  const rows=await db.prepare(`WITH ordered AS (SELECT id,ROW_NUMBER() OVER (ORDER BY starts_at ASC,id ASC) AS position FROM coaching_bookings WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND active=1)),
+    totals AS (SELECT COUNT(*) AS total FROM ordered), target AS (SELECT COALESCE((SELECT CAST((position-1)/10 AS INTEGER)+1 FROM ordered WHERE id=?),MIN(?,MAX(1,CAST((total+9)/10 AS INTEGER)))) AS page FROM totals),
+    chosen AS (SELECT id,position FROM ordered WHERE position BETWEEN ((SELECT page FROM target)-1)*10+1 AND (SELECT page FROM target)*10)
+    SELECT totals.total,target.page,chosen.position,b.id,b.starts_at,b.topic,b.status,e.ends_at,i.name AS instructor_name FROM totals CROSS JOIN target LEFT JOIN chosen ON 1=1 LEFT JOIN coaching_bookings b ON b.id=chosen.id LEFT JOIN users i ON i.id=b.instructor_id LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id ORDER BY chosen.position`).bind(user.id,user.id,focus,Number(raw)).all();
+  const first=rows.results[0],bookings=rows.results.filter(r=>r.id).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,topic:r.topic,status:r.status,instructorName:r.instructor_name}));return {bookings,page:first.page,total:first.total,pages:Math.ceil(first.total/10)};
+}
 export async function listInstructorCoachingBookings(db,user,useEndTimes=false){
   const rows=await db.prepare(`SELECT b.id,b.starts_at,${useEndTimes?'(SELECT ends_at FROM coaching_booking_end_times WHERE booking_id=b.id)':'NULL'} AS ends_at,b.topic,b.status,s.name AS student_name FROM coaching_bookings b JOIN users s ON s.id=b.user_id
     WHERE b.instructor_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND role='instructor' AND active=1)
