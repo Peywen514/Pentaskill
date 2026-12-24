@@ -59,11 +59,11 @@ if(coachingPreview){
   if(bookingDemo){
     if(process.argv[6]!=='page-demo')throw Error('Booking demo requires page-demo');
     const admin={id:'preview-admin',email:'admin@example.test'},operationTime=now-8*86400000;
-    for(let n=0;n<8;n++){
-      const id='synthetic-page-'+String(n).padStart(2,'0'),historical=n<2,startsAt=historical?now-6*86400000+n*10800000:now+5*86400000+(n-2)*10800000;
+    for(let n=0;n<9;n++){
+      const id='synthetic-page-'+String(n).padStart(2,'0'),historical=n<3,startsAt=historical?now-6*86400000+n*10800000:now+5*86400000+(n-3)*10800000;
       const assignment=await assignCoachingRequest(db,admin,{id,instructorId:teacher.id,stage:'agreed',expectedRevision:null},operationTime);
       const booking=await confirmCoachingRequest(db,admin,{id,instructorId:teacher.id,expectedRevision:assignment.revision,startsAt,endsAt:startsAt+7200000},operationTime);
-      if(historical)await completeCoaching(db,admin,{id:booking.id,reason:'合成資料：已完成課程'},now,true);
+      if(n<2)await completeCoaching(db,admin,{id:booking.id,reason:'合成資料：已完成課程'},now,true);
     }
   }
   console.log('Synthetic coaching preview: student@example.test or teacher@example.test / synthetic-only-123 (memory only).');
