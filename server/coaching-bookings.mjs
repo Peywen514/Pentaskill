@@ -128,19 +128,21 @@ function validateReview(actor,input){
 
 // Manual confirmation is intentionally separate from attendance-provider events.
 export async function completeCoaching(db,actor,input,now=Date.now(),useEndTimes=false){
-  validateReview(actor,input);
+  validateReview(actor,input);const ledgerId=randomUUID();
   const [changed]=await db.batch([
     db.prepare(`UPDATE coaching_bookings SET status='completed',updated_at=? WHERE id=? AND status='reserved' AND ${useEndTimes?"COALESCE((SELECT ends_at FROM coaching_booking_end_times WHERE booking_id=coaching_bookings.id),starts_at+3600000)<=? AND (NOT EXISTS(SELECT 1 FROM coaching_requests WHERE booking_id=coaching_bookings.id) OR EXISTS(SELECT 1 FROM coaching_booking_end_times WHERE booking_id=coaching_bookings.id)) AND NOT EXISTS(SELECT 1 FROM coaching_booking_end_times WHERE booking_id=coaching_bookings.id AND ends_at<=coaching_bookings.starts_at)":"starts_at+3600000<=?"} AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) RETURNING id`).bind(now,input.id,now,actor.id,actor.email),
-    db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'consume',1,id,?,?,? FROM coaching_bookings WHERE id=? AND changes()=1").bind(randomUUID(),actor.id,input.reason.trim(),now,input.id)
+    db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'consume',1,id,?,?,? FROM coaching_bookings WHERE id=? AND changes()=1").bind(ledgerId,actor.id,input.reason.trim(),now,input.id),
+    db.prepare("INSERT INTO admin_audit(id,actor_id,action,target,detail,created_at) SELECT ?,?,'coaching.booking.complete',?,?,? WHERE EXISTS(SELECT 1 FROM coaching_credit_ledger WHERE id=?)").bind(randomUUID(),actor.id,input.id,JSON.stringify({ledgerId}),now,ledgerId)
   ]);
   if(!changed.results.length)throw new AuthError('預約狀態、上課時間或管理員身分不正確',409);
   return {ok:true};
 }
 
 export async function refundCoaching(db,actor,input,now=Date.now()){
-  validateReview(actor,input);
+  validateReview(actor,input);const ledgerId=randomUUID();
   const [result]=await db.batch([
-    db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,b.user_id,'refund',1,b.id,?,?,? FROM coaching_bookings b WHERE b.id=? AND b.status='completed' AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) AND NOT EXISTS(SELECT 1 FROM coaching_credit_ledger WHERE kind='refund' AND reference_id=b.id) RETURNING id").bind(randomUUID(),actor.id,input.reason.trim(),now,input.id,actor.id,actor.email)
+    db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,b.user_id,'refund',1,b.id,?,?,? FROM coaching_bookings b WHERE b.id=? AND b.status='completed' AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) AND NOT EXISTS(SELECT 1 FROM coaching_credit_ledger WHERE kind='refund' AND reference_id=b.id) RETURNING id").bind(ledgerId,actor.id,input.reason.trim(),now,input.id,actor.id,actor.email),
+    db.prepare("INSERT INTO admin_audit(id,actor_id,action,target,detail,created_at) SELECT ?,?,'coaching.booking.refund',?,?,? WHERE EXISTS(SELECT 1 FROM coaching_credit_ledger WHERE id=?)").bind(randomUUID(),actor.id,input.id,JSON.stringify({ledgerId}),now,ledgerId)
   ]);
   if(!result.results.length)throw new AuthError('預約未完成、已退還或管理員身分不正確',409);
   return {ok:true};
