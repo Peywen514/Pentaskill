@@ -30,6 +30,7 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     const closed=await (await previewAdmin(adminReq('/'),{...adminEnv,COACHING_BOOKINGS_ENABLED:'false'},{access:actor})).text();assert.doesNotMatch(closed,/個教排班與預約/);
     const calendarResponse=await previewAdmin(adminReq('/coaching-calendar.js'),adminEnv,{access:actor});assert.equal(calendarResponse.status,200);
     const calendarModule=await import('data:text/javascript,'+encodeURIComponent(await calendarResponse.text()));assert.equal(typeof calendarModule.renderCoachingCalendar,'function');
+    const requestUi=await previewAdmin(adminReq('/coaching-request-admin-ui.js'),{...adminEnv,COACHING_REQUESTS_ENABLED:'true',COACHING_INSTRUCTOR_CHANGE_ENABLED:'true'},{access:actor});const requestScript=await requestUi.text();assert.equal(requestUi.status,200);assert.match(requestScript,/requests-view/);assert.match(requestScript,/const changeEnabled=true/);new Script(requestScript);
     assert.equal((await previewAdmin(adminReq('/api/coaching/slot',slot),adminEnv,{access:other})).status,403);
     assert.equal((await previewAdmin(adminReq('/api/coaching/request-course-sources?id=synthetic'),adminEnv,{access:other})).status,403);
     assert.equal((await previewAdmin(adminReq('/api/coaching/request?id=synthetic'),{...adminEnv,COACHING_REQUESTS_ENABLED:'true'},{access:other})).status,403);

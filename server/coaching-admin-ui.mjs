@@ -32,7 +32,7 @@ export const coachingAdminJs=String.raw`(()=>{
   async function load(){
     const requestList=document.querySelector('#coaching-requests');
     loadBooking(currentBookings);loadBooking(archivedBookings);const current=++version,[people,slotData,notificationData,emailData,calendarModule]=await Promise.all([api('/api/finance/people'),api('/api/coaching/slots'),api('/api/coaching/notifications'),api('/api/coaching/email-status'),import('/coaching-calendar.js')]);if(current!==version||!form.isConnected)return;
-    let confirmed;try{confirmed=await api('/api/coaching/requests')}catch{confirmed=null}if(current!==version||!form.isConnected)return;if(confirmed)document.dispatchEvent(new CustomEvent('coaching-requests-updated',{detail:confirmed}));loadCalendar(calendarModule);
+    if(current!==version||!form.isConnected)return;loadCalendar(calendarModule);
     const [instructorChanges,changeEmail]=await Promise.all([api('/api/coaching/instructor-changes').catch(()=>({notices:[]})),api('/api/coaching/instructor-change-email-status').catch(()=>null)]);if(current!==version||!form.isConnected)return;
     notifications.replaceChildren();if(!notificationData.notifications.length&&!instructorChanges.notices.length)notifications.textContent='目前沒有通知。';
     for(const n of instructorChanges.notices){const row=document.createElement('p'),label=document.createElement('span');label.textContent=(n.id?(n.readAt?'已讀 · ':'未讀 · '):'')+'講師變更 · '+n.studentName+' · '+time(n.startsAt)+' · 更換為 '+n.newInstructor+' 老師';row.append(label);if(n.id&&!n.readAt)row.append(' ',action('標記已讀',()=>api('/api/coaching/instructor-change-read',post({id:n.id}))));notifications.append(row)}

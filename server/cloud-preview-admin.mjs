@@ -11,7 +11,7 @@ import {coachingAdminPanel,coachingAdminJs} from './coaching-admin-ui.mjs';
 import {renderCoachingCalendar} from '../src/coaching-calendar.js';
 import {listCoachingEmailStatus} from './coaching-email.mjs';
 import {listCoachingRequests,listCoachingRequestPage,listAdminCoachingRequestView,getAdminCoachingRequest,assignCoachingRequest,confirmCoachingRequest} from './coaching-requests.mjs';
-import {coachingRequestAdminJs} from './coaching-request-admin-ui.mjs';
+import {coachingRequestPagedJs} from './coaching-request-paged-ui.mjs';
 import {listRequestCourseSources} from './coaching-course-sources.mjs';
 import {changeCoachingInstructor,listInstructorChangeNotices,markInstructorChangeNoticeRead} from './coaching-instructor-changes.mjs';
 import {listChangeEmailStatus} from './coaching-change-email.mjs';
@@ -59,7 +59,7 @@ export async function previewAdmin(request,env,ctx){
     const url=new URL(request.url);if(url.origin!==env.ADMIN_ORIGIN)throw new AuthError('未授權',403);
     if(request.method==='GET'){
       if(url.pathname==='/'){let page=html.replace('</style>',layoutCss+'</style>');if(env.CLOUD_PREVIEW==='true'&&env.COACHING_BOOKINGS_ENABLED==='true')page=page.replace('</main>',coachingAdminPanel+'<script src="/coaching-request-admin-ui.js" defer></script></main>');return new Response(page,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}})}
-      if(url.pathname==='/coaching-request-admin-ui.js'&&env.CLOUD_PREVIEW==='true'&&env.COACHING_REQUESTS_ENABLED==='true')return new Response(env.COACHING_INSTRUCTOR_CHANGE_ENABLED==='true'?coachingRequestAdminJs.replace('const changeEnabled=false;','const changeEnabled=true;'):coachingRequestAdminJs,{headers:{...headers,'Content-Type':'text/javascript; charset=utf-8'}});
+      if(url.pathname==='/coaching-request-admin-ui.js'&&env.CLOUD_PREVIEW==='true'&&env.COACHING_REQUESTS_ENABLED==='true')return new Response(env.COACHING_INSTRUCTOR_CHANGE_ENABLED==='true'?coachingRequestPagedJs.replace('const changeEnabled=false;','const changeEnabled=true;'):coachingRequestPagedJs,{headers:{...headers,'Content-Type':'text/javascript; charset=utf-8'}});
       if(url.pathname==='/coaching-admin-ui.js'&&env.CLOUD_PREVIEW==='true'&&env.COACHING_BOOKINGS_ENABLED==='true')return new Response(coachingAdminJs,{headers:{...headers,'Content-Type':'text/javascript; charset=utf-8'}});
       if(url.pathname==='/coaching-calendar.js'&&env.CLOUD_PREVIEW==='true'&&env.COACHING_BOOKINGS_ENABLED==='true')return new Response('export '+renderCoachingCalendar.toString(),{headers:{...headers,'Content-Type':'text/javascript; charset=utf-8'}});
       if(url.pathname==='/coaching-quote-ui.js'||url.pathname==='/finance-ui.js')return new Response(url.pathname==='/coaching-quote-ui.js'?quoteJs:financeJs,{headers:{...headers,'Content-Type':'text/javascript; charset=utf-8'}});
