@@ -10,7 +10,7 @@ import {listAdminCoachingBookings,listAdminCoachingBookingPage,listAdminCoaching
 import {coachingAdminPanel,coachingAdminJs} from './coaching-admin-ui.mjs';
 import {renderCoachingCalendar} from '../src/coaching-calendar.js';
 import {listCoachingEmailStatus} from './coaching-email.mjs';
-import {listCoachingRequests,listCoachingRequestPage,getAdminCoachingRequest,assignCoachingRequest,confirmCoachingRequest} from './coaching-requests.mjs';
+import {listCoachingRequests,listCoachingRequestPage,listAdminCoachingRequestView,getAdminCoachingRequest,assignCoachingRequest,confirmCoachingRequest} from './coaching-requests.mjs';
 import {coachingRequestAdminJs} from './coaching-request-admin-ui.mjs';
 import {listRequestCourseSources} from './coaching-course-sources.mjs';
 import {changeCoachingInstructor,listInstructorChangeNotices,markInstructorChangeNoticeRead} from './coaching-instructor-changes.mjs';
@@ -72,6 +72,7 @@ export async function previewAdmin(request,env,ctx){
       if(url.pathname==='/api/coaching/calendar'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教行事曆尚未開放',503);if(url.searchParams.getAll('month').length!==1)throw new AuthError('月份格式不正確');return json(200,await listAdminCoachingCalendar(db,url.searchParams.get('month')));}
       if(url.pathname==='/api/coaching/requests'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);return json(200,await listCoachingRequests(db));}
       if(url.pathname==='/api/coaching/requests-page'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);return json(200,await listCoachingRequestPage(db,null,url.searchParams));}
+      if(url.pathname==='/api/coaching/requests-view'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);return json(200,await listAdminCoachingRequestView(db,url.searchParams));}
       if(url.pathname==='/api/coaching/request'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);return json(200,await getAdminCoachingRequest(db,url.searchParams.get('id')));}
       if(url.pathname==='/api/coaching/request-course-sources'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);return json(200,await listRequestCourseSources(db,url.searchParams.get('id')));}
       if(url.pathname==='/api/coaching/instructor-changes'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_INSTRUCTOR_CHANGE_ENABLED!=='true')throw new AuthError('更換講師功能尚未開放',503);return json(200,await listInstructorChangeNotices(db,actor));}

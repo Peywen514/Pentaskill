@@ -25,7 +25,7 @@ export async function createCoachingRequest(db,user,input,now=Date.now()){
   return {id};
 }
 function mapRequests(rows,userId){
-  const entries=new Map();for(const r of rows){if(!entries.has(r.id))entries.set(r.id,{id:r.id,studentName:r.student_name,topic:r.topic,status:r.status,stage:r.stage??'unconfirmed',...(userId?{}:{assignmentRevision:r.assignment_revision??null}),instructorId:r.instructor_id,instructorName:r.instructor_name,bookingId:r.booking_id,bookingStatus:r.booking_status,startsAt:r.starts_at,endsAt:r.ends_at,createdAt:r.created_at,preferences:[]});entries.get(r.id).preferences.push({day:r.day,period:r.period});}return [...entries.values()];
+  const entries=new Map();for(const r of rows){if(!entries.has(r.id))entries.set(r.id,{id:r.id,studentName:r.student_name,topic:r.topic,status:r.status,stage:r.stage??'unconfirmed',...(userId?{}:{assignmentRevision:r.assignment_revision??null}),instructorId:r.instructor_id,instructorName:r.instructor_name,bookingId:r.booking_id,bookingStatus:r.booking_status,startsAt:r.starts_at,endsAt:r.ends_at,createdAt:r.created_at,preferences:[]});if(r.day!=null)entries.get(r.id).preferences.push({day:r.day,period:r.period});}return [...entries.values()];
 }
 export async function listCoachingRequests(db,userId,requestId=null){
   const rows=await db.prepare(`SELECT r.id,r.user_id,r.topic,r.status,r.booking_id,r.created_at,u.name AS student_name,p.day,p.period,a.stage,a.revision AS assignment_revision,COALESCE(b.instructor_id,a.instructor_id) AS instructor_id,i.name AS instructor_name,b.starts_at,b.status AS booking_status,e.ends_at FROM coaching_requests r JOIN users u ON u.id=r.user_id JOIN coaching_request_preferences p ON p.request_id=r.id LEFT JOIN coaching_request_assignment a ON a.request_id=r.id LEFT JOIN coaching_bookings b ON b.id=r.booking_id LEFT JOIN users i ON i.id=COALESCE(b.instructor_id,a.instructor_id) LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id WHERE (? IS NULL OR r.user_id=?) AND (? IS NULL OR r.id=?) ORDER BY r.created_at DESC,r.id,p.day,p.period LIMIT 3001`).bind(userId??null,userId??null,requestId,requestId).all();
@@ -36,6 +36,18 @@ export async function listCoachingRequests(db,userId,requestId=null){
 export async function getAdminCoachingRequest(db,id){
   if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(id))throw new AuthError('意願編號不正確');
   const result=await listCoachingRequests(db,null,id);if(!result.requests.length)throw new AuthError('找不到這筆意願',404);return {request:result.requests[0]};
+}
+export async function listAdminCoachingRequestView(db,params){
+  const raw=params.get('page')??'1',focus=params.get('focus'),status=params.get('status')??'pending',instructor=params.get('instructor')??'all';
+  if(['page','focus','status','instructor'].some(key=>params.getAll(key).length>1)||!/^[1-9]\d{0,8}$/.test(raw)||(focus!==null&&!/^[a-zA-Z0-9_-]{1,80}$/.test(focus))||!['pending','confirmed'].includes(status)||!/^[a-zA-Z0-9_-]{1,80}$/.test(instructor))throw new AuthError('篩選條件或頁數不正確');
+  const rows=await db.prepare(`WITH ordered AS (
+    SELECT r.id,ROW_NUMBER() OVER (ORDER BY r.created_at DESC,r.id ASC) AS position FROM coaching_requests r
+    LEFT JOIN coaching_request_assignment a ON a.request_id=r.id LEFT JOIN coaching_bookings b ON b.id=r.booking_id
+    WHERE r.status=? AND (?='all' OR (?='none' AND COALESCE(b.instructor_id,a.instructor_id) IS NULL) OR (? NOT IN ('all','none') AND COALESCE(b.instructor_id,a.instructor_id)=?))
+  ), totals AS (SELECT COUNT(*) AS total FROM ordered), chosen AS (SELECT id,position FROM ordered WHERE position=COALESCE((SELECT position FROM ordered WHERE id=?),MIN(?,MAX(1,(SELECT total FROM totals)))))
+  SELECT totals.total,chosen.position,r.id,r.topic,r.status,r.booking_id,r.created_at,u.name AS student_name,p.day,p.period,a.stage,a.revision AS assignment_revision,COALESCE(b.instructor_id,a.instructor_id) AS instructor_id,i.name AS instructor_name,b.starts_at,b.status AS booking_status,e.ends_at
+  FROM totals LEFT JOIN chosen ON 1=1 LEFT JOIN coaching_requests r ON r.id=chosen.id LEFT JOIN users u ON u.id=r.user_id LEFT JOIN coaching_request_preferences p ON p.request_id=r.id LEFT JOIN coaching_request_assignment a ON a.request_id=r.id LEFT JOIN coaching_bookings b ON b.id=r.booking_id LEFT JOIN users i ON i.id=COALESCE(b.instructor_id,a.instructor_id) LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id ORDER BY p.day,p.period`).bind(status,instructor,instructor,instructor,instructor,focus,Number(raw)).all();
+  const first=rows.results[0],request=first.id?mapRequests(rows.results,null)[0]:null;return {request,page:first.position??1,total:first.total,status,instructor};
 }
 // Keyset pagination is based on immutable creation time and ID, not mutable status.
 export async function listCoachingRequestPage(db,userId,params){
