@@ -11,7 +11,7 @@ import { createQuoteTestCheckout,acceptQuoteTestNotification } from './quote-tes
 import {getCloudCart,updateCloudCart} from './cloud-cart.mjs';
 import {listCoachingSlots,listOwnCoachingBookings,listInstructorCoachingBookings,listCoachingNotifications,markCoachingNotificationRead,reserveCoaching,cancelCoaching} from './coaching-bookings.mjs';
 import {processCoachingEmails} from './coaching-email.mjs';
-import {createCoachingRequest,listCoachingRequests} from './coaching-requests.mjs';
+import {createCoachingRequest,listCoachingRequests,listCoachingRequestPage} from './coaching-requests.mjs';
 import {listInstructorChangeNotices,markInstructorChangeNoticeRead} from './coaching-instructor-changes.mjs';
 
 export const securityHeaders = {
@@ -57,6 +57,7 @@ export async function workerApi(request,store,env={}) {
     if(request.method==='GET' && url.pathname==='/api/my-courses'){const user=await store.requireRole(token,['student','instructor','admin']);return json(200,{courses:await learning.myCourses(user)});}
     if(request.method==='GET' && url.pathname==='/api/cart'){if(env.CLOUD_PREVIEW!=='true'||env.CLOUD_CART_ENABLED!=='true')throw new AuthError('購物車同步尚未開放',503);const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await getCloudCart(store.db,user));}
     if(request.method==='GET' && url.pathname==='/api/coaching/requests'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await listCoachingRequests(store.db,user.id));}
+    if(request.method==='GET' && url.pathname==='/api/coaching/requests-page'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await listCoachingRequestPage(store.db,user.id,url.searchParams));}
     if(request.method==='GET' && url.pathname==='/api/coaching/instructor-changes'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_INSTRUCTOR_CHANGE_ENABLED!=='true')throw new AuthError('更換講師功能尚未開放',503);const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await listInstructorChangeNotices(store.db,user));}
     if(request.method==='GET' && ['/api/coaching/slots','/api/coaching/bookings'].includes(url.pathname)){
       if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {createCoachingRequest,listCoachingRequests} from '../server/coaching-requests.mjs';
+import {createCoachingRequest,listCoachingRequests,listCoachingRequestPage} from '../server/coaching-requests.mjs';
 
 test('時間意願保存多個選項，不建立預約或保留堂數，且只列出自己的資料',async()=>{
   const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON');
@@ -44,5 +44,12 @@ test('時間意願保存多個選項，不建立預約或保留堂數，且只�
   insertRequest.run('newest',20000,20000);insertPreference.run('newest','2031-01-01','morning');
   const limited=await listCoachingRequests(db,'a');assert.equal(limited.hasMore,true);assert.ok(limited.requests.some(r=>r.id==='newest'));assert.ok(limited.requests.filter(r=>r.id.startsWith('bulk-')).every(r=>r.preferences.length===60));assert.equal(limited.requests.some(r=>r.id==='bulk-01'),false);
   assert.equal((await listCoachingRequests(db,'b')).hasMore,false);assert.equal((await listCoachingRequests(db)).hasMore,true);
+  sql.exec("UPDATE coaching_requests SET created_at=12345 WHERE id LIKE 'bulk-%'");
+  const seen=[],params=new URLSearchParams();let page;
+  do{page=await listCoachingRequestPage(db,'a',params);assert.ok(page.requests.length<=25);for(const item of page.requests){assert.ok(!seen.includes(item.id));seen.push(item.id);if(item.id.startsWith('bulk-'))assert.equal(item.preferences.length,60);assert.equal(Object.hasOwn(item,'assignmentRevision'),false)}if(page.nextCursor){params.set('afterTime',String(page.nextCursor.afterTime));params.set('afterId',page.nextCursor.afterId)}}while(page.hasMore);
+  assert.equal(seen.length,54);assert.equal(seen.filter(id=>id.startsWith('bulk-')).length,51);assert.equal(page.nextCursor,null);
+  const otherPage=await listCoachingRequestPage(db,'b',new URLSearchParams());assert.equal(otherPage.requests.length,2);assert.ok(otherPage.requests.every(r=>!seen.includes(r.id)));
+  const adminPage=await listCoachingRequestPage(db,null,new URLSearchParams());assert.equal(Object.hasOwn(adminPage.requests[0],'assignmentRevision'),true);
+  for(const invalid of ['afterTime=1','afterId=x','afterTime=-1&afterId=x','afterTime=1&afterId=x&afterId=y','afterTime=9007199254740992&afterId=x'])await assert.rejects(listCoachingRequestPage(db,'a',new URLSearchParams(invalid)));
   sql.close();
 });

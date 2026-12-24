@@ -49,6 +49,10 @@ if(coachingPreview){
     sqlite.prepare("INSERT INTO coaching_requests VALUES('synthetic-course-request',?,'','pending',NULL,?,?)").run(student.id,now,now);
     sqlite.prepare("INSERT INTO coaching_request_preferences VALUES('synthetic-course-request',?,'afternoon')").run(day);
   }
+  if(process.argv[6]==='page-demo'){
+    const insert=sqlite.prepare("INSERT INTO coaching_requests VALUES(?,?,?,'pending',NULL,?,?)"),preference=sqlite.prepare('INSERT INTO coaching_request_preferences VALUES(?,?,?)');
+    for(let n=0;n<26;n++){const id='synthetic-page-'+String(n).padStart(2,'0'),created=now-n-1,day=new Date(now+8*3600000+(n+5)*86400000).toISOString().slice(0,10);insert.run(id,student.id,'合成分頁示例 '+(n+1),created,created);preference.run(id,day,'morning')}
+  }
   console.log('Synthetic coaching preview: student@example.test or teacher@example.test / synthetic-only-123 (memory only).');
 }
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.jpeg':'image/jpeg'};
