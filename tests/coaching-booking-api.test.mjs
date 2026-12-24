@@ -61,6 +61,9 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     sql.prepare("INSERT INTO coaching_credit_lots VALUES('grant',?)").run(startsAt+86400000);
     const response=await workerApi(siteReq('/api/coaching/reserve','a',{instructorId:'teacher',startsAt,topic:'合成上課內容'}),store,siteEnv);assert.equal(response.status,200);const booking=await response.json();
     const requestEnv={...siteEnv,COACHING_REQUESTS_ENABLED:'true'};
+    assert.equal((await workerApi(siteReq('/api/coaching/calendar?month=2027-01',''),store,requestEnv)).status,401);
+    assert.equal((await workerApi(siteReq('/api/instructor/coaching/calendar?month=2027-01','a'),store,requestEnv)).status,403);
+    assert.equal((await workerApi(siteReq('/api/coaching/calendar?month=2027-01','a'),store,siteEnv)).status,503);
     sql.exec('CREATE TABLE coaching_booking_end_times(booking_id TEXT PRIMARY KEY,ends_at INTEGER NOT NULL); CREATE TABLE coaching_requests(booking_id TEXT)');
     sql.prepare('INSERT INTO coaching_booking_end_times VALUES(?,?)').run(booking.id,startsAt+7200000);
     sql.prepare('INSERT INTO coaching_requests VALUES(?)').run(booking.id);

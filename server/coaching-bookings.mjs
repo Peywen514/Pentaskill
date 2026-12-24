@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {AuthError} from './auth-core.mjs';
 
 const validId=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(value);
+function monthRange(month){if(typeof month!=='string'||!/^(?:19[7-9]\d|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(month))throw new AuthError('月份格式不正確');const [year,number]=month.split('-').map(Number);return [Date.UTC(year,number-1,1)-8*3600000,Date.UTC(year,number,1)-8*3600000]}
 
 // These operations remain disabled until credit expiry and isolated acceptance are complete.
 export async function listCoachingSlots(db,now=Date.now()){
@@ -21,6 +22,15 @@ export async function listInstructorCoachingBookings(db,user,useEndTimes=false){
     WHERE b.instructor_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND role='instructor' AND active=1)
     ORDER BY b.starts_at DESC,b.id DESC LIMIT 201`).bind(user.id,user.id).all();
   return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,topic:r.topic,status:r.status,studentName:r.student_name})),hasMore:rows.results.length>200};
+}
+export async function listPersonalCoachingCalendar(db,user,month,audience){
+  if(!validId(user?.id)||!['student','instructor'].includes(audience))throw new AuthError('未授權',403);
+  const [start,end]=monthRange(month),instructor=audience==='instructor';
+  const rows=await db.prepare(`SELECT b.id,b.starts_at,e.ends_at,b.status,other.name AS other_name
+    FROM coaching_bookings b JOIN users other ON other.id=${instructor?'b.user_id':'b.instructor_id'} LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id
+    WHERE ${instructor?'b.instructor_id':'b.user_id'}=? AND EXISTS(SELECT 1 FROM users me WHERE me.id=? AND me.active=1${instructor?" AND me.role='instructor'":''})
+    AND b.starts_at>=? AND b.starts_at<? AND b.status IN ('reserved','completed') ORDER BY b.starts_at,b.id LIMIT 1001`).bind(user.id,user.id,start,end).all();
+  return {month,bookings:rows.results.slice(0,1000).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,status:r.status,...(instructor?{studentName:r.other_name}:{instructorName:r.other_name})})),hasMore:rows.results.length>1000};
 }
 export async function listCoachingNotifications(db,user){
   const rows=await db.prepare(`SELECT n.id,n.event,n.created_at,n.read_at,b.starts_at,s.name AS student_name,CASE WHEN n.recipient_role='instructor' AND n.recipient_id<>b.instructor_id THEN NULL ELSE i.name END AS instructor_name
@@ -64,8 +74,7 @@ export async function listAdminCoachingBookingPage(db,params,useEndTimes=false){
   return {bookings,page:first.page,total:first.total,pages:Math.ceil(first.total/5),view};
 }
 export async function listAdminCoachingCalendar(db,month){
-  if(typeof month!=='string'||!/^(?:19[7-9]\d|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(month))throw new AuthError('月份格式不正確');
-  const [year,number]=month.split('-').map(Number),start=Date.UTC(year,number-1,1)-8*3600000,end=Date.UTC(year,number,1)-8*3600000;
+  const [start,end]=monthRange(month);
   const rows=await db.prepare(`SELECT b.id,b.starts_at,e.ends_at,b.status,s.name AS student_name,i.name AS instructor_name
     FROM coaching_bookings b JOIN users s ON s.id=b.user_id JOIN users i ON i.id=b.instructor_id
     LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id

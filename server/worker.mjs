@@ -9,7 +9,7 @@ import { getCoachingQuote } from './coaching-quotes.mjs';
 import { getOwnCoachingCredits } from './coaching-credits.mjs';
 import { createQuoteTestCheckout,acceptQuoteTestNotification } from './quote-test-payment.mjs';
 import {getCloudCart,updateCloudCart} from './cloud-cart.mjs';
-import {listCoachingSlots,listOwnCoachingBookings,listInstructorCoachingBookings,listCoachingNotifications,markCoachingNotificationRead,reserveCoaching,cancelCoaching} from './coaching-bookings.mjs';
+import {listCoachingSlots,listOwnCoachingBookings,listInstructorCoachingBookings,listPersonalCoachingCalendar,listCoachingNotifications,markCoachingNotificationRead,reserveCoaching,cancelCoaching} from './coaching-bookings.mjs';
 import {processCoachingEmails} from './coaching-email.mjs';
 import {createCoachingRequest,listCoachingRequests,listCoachingRequestPage,listCoachingRequestsByTime} from './coaching-requests.mjs';
 import {listInstructorChangeNotices,markInstructorChangeNoticeRead} from './coaching-instructor-changes.mjs';
@@ -60,6 +60,9 @@ export async function workerApi(request,store,env={}) {
     if(request.method==='GET' && url.pathname==='/api/coaching/requests-page'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await listCoachingRequestPage(store.db,user.id,url.searchParams));}
     if(request.method==='GET' && url.pathname==='/api/coaching/requests-by-time'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await listCoachingRequestsByTime(store.db,user.id,url.searchParams));}
     if(request.method==='GET' && url.pathname==='/api/coaching/instructor-changes'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_INSTRUCTOR_CHANGE_ENABLED!=='true')throw new AuthError('更換講師功能尚未開放',503);const user=await store.requireRole(token,['student','instructor','admin']);return json(200,await listInstructorChangeNotices(store.db,user));}
+    if(request.method==='GET' && ['/api/coaching/calendar','/api/instructor/coaching/calendar'].includes(url.pathname)){
+      if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教行事曆尚未開放',503);if(url.searchParams.getAll('month').length!==1)throw new AuthError('月份格式不正確');const instructor=url.pathname.startsWith('/api/instructor/'),user=await store.requireRole(token,instructor?['instructor']:['student','instructor','admin']);return json(200,await listPersonalCoachingCalendar(store.db,user,url.searchParams.get('month'),instructor?'instructor':'student'));
+    }
     if(request.method==='GET' && ['/api/coaching/slots','/api/coaching/bookings'].includes(url.pathname)){
       if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);
       const user=await store.requireRole(token,['student','instructor','admin']);return json(200,url.pathname.endsWith('/slots')?await listCoachingSlots(store.db):await listOwnCoachingBookings(store.db,user,env.COACHING_REQUESTS_ENABLED==='true'));
