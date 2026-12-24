@@ -10,11 +10,11 @@ export const coachingRequestAdminJs=String.raw`(()=>{
     let [data,people]=await Promise.all([api('/api/coaching/requests'),api('/api/finance/people')]);root.replaceChildren();
     const status=document.createElement('p'),filter=document.createElement('select'),pending=document.createElement('div'),archive=document.createElement('div');
     filter.add(new Option('全部講師（含未安排）','all'));filter.add(new Option('尚未安排','none'));for(const person of people.people.filter(p=>p.role==='instructor'&&p.active))filter.add(new Option(person.name,person.id));
-    const heading=document.createElement('h3'),empty=document.createElement('p');heading.textContent='已確認備查';empty.textContent='沒有符合的待處理意願。';root.append(filter,pending,empty,heading,archive,status);
+    const heading=document.createElement('h3'),empty=document.createElement('p'),limitWarning=document.createElement('p');heading.textContent='已確認備查';empty.textContent='沒有符合的待處理意願。';limitWarning.setAttribute('role','status');root.append(filter,pending,empty,heading,archive,status,limitWarning);
     const pendingRows=new Map(),confirmedHere=new Set();
     const matches=instructorId=>filter.value==='all'||(filter.value==='none'?!instructorId:instructorId===filter.value);
     function updateVisibility(){let visible=false;for(const entry of pendingRows.values()){entry.row.hidden=!matches(entry.filterInstructor);if(!entry.row.hidden)visible=true}empty.hidden=visible}
-    function display(refresh=false){archive.replaceChildren();
+    function display(refresh=false){archive.replaceChildren();limitWarning.textContent=data.hasMore?'資料較多，目前僅顯示部分完整意願；待處理、備查與行事曆可能不完整，請勿以此判斷全部安排。':'';
       if(refresh){const current=new Map(data.requests.map(item=>[item.id,item]));for(const [id,entry] of pendingRows){const latest=current.get(id);if(latest&&(latest.status!=='pending'||latest.assignmentRevision!==entry.item.assignmentRevision))entry.markStale('這筆意願已有更新，請重新核對。');if(latest?.status==='pending')entry.filterInstructor=latest.instructorId}}
       for(const item of data.requests){if(item.status==='confirmed'&&!matches(item.instructorId))continue;
         const row=document.createElement('div'),summary=document.createElement('p');row.style.cssText='border-bottom:1px solid #ddd;padding:12px 0';summary.textContent=item.studentName+' · '+item.preferences.map(p=>p.day+' '+labels[p.period]).join('、')+(item.topic?' · '+item.topic:'');row.append(summary);

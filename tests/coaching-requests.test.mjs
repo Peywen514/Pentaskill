@@ -38,5 +38,11 @@ test('時間意願保存多個選項，不建立預約或保留堂數，且只�
   const before=sql.prepare('SELECT COUNT(*) n FROM coaching_requests').get().n;sql.exec("CREATE TRIGGER synthetic_failure BEFORE INSERT ON coaching_request_idempotency BEGIN SELECT RAISE(ABORT,'synthetic failure'); END");
   await assert.rejects(createCoachingRequest(db,{id:'a'},{...input,clientRequestId:key(7)},Date.UTC(2029,0,1)),/synthetic failure/);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_requests').get().n,before);
+  const insertRequest=sql.prepare("INSERT INTO coaching_requests(id,user_id,topic,status,created_at,updated_at) VALUES(?,'a','','pending',?,?)"),insertPreference=sql.prepare('INSERT INTO coaching_request_preferences(request_id,day,period) VALUES(?,?,?)');
+  for(let n=0;n<51;n++){const id='bulk-'+String(n).padStart(2,'0');insertRequest.run(id,10000+n,10000+n);for(let i=0;i<60;i++)insertPreference.run(id,new Date(Date.UTC(2031,0,1+i)).toISOString().slice(0,10),'morning')}
+  // A newer one-option request shifts the 3000-row boundary into a 60-option request.
+  insertRequest.run('newest',20000,20000);insertPreference.run('newest','2031-01-01','morning');
+  const limited=await listCoachingRequests(db,'a');assert.equal(limited.hasMore,true);assert.ok(limited.requests.some(r=>r.id==='newest'));assert.ok(limited.requests.filter(r=>r.id.startsWith('bulk-')).every(r=>r.preferences.length===60));assert.equal(limited.requests.some(r=>r.id==='bulk-01'),false);
+  assert.equal((await listCoachingRequests(db,'b')).hasMore,false);assert.equal((await listCoachingRequests(db)).hasMore,true);
   sql.close();
 });
