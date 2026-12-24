@@ -55,8 +55,10 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     sql.prepare("INSERT INTO coaching_credit_lots VALUES('grant',?)").run(startsAt+86400000);
     const response=await workerApi(siteReq('/api/coaching/reserve','a',{instructorId:'teacher',startsAt,topic:'合成上課內容'}),store,siteEnv);assert.equal(response.status,200);const booking=await response.json();
     const requestEnv={...siteEnv,COACHING_REQUESTS_ENABLED:'true'};
-    sql.exec('CREATE TABLE coaching_booking_end_times(booking_id TEXT PRIMARY KEY,ends_at INTEGER NOT NULL)');
+    sql.exec('CREATE TABLE coaching_booking_end_times(booking_id TEXT PRIMARY KEY,ends_at INTEGER NOT NULL); CREATE TABLE coaching_requests(booking_id TEXT)');
     sql.prepare('INSERT INTO coaching_booking_end_times VALUES(?,?)').run(booking.id,startsAt+7200000);
+    sql.prepare('INSERT INTO coaching_requests VALUES(?)').run(booking.id);
+    const adminBookings=await (await previewAdmin(adminReq('/api/coaching/bookings'),{...adminEnv,COACHING_REQUESTS_ENABLED:'true'},{access:actor})).json();assert.equal(adminBookings.bookings[0].endsAt,startsAt+7200000);assert.equal(adminBookings.bookings[0].requiresEndTime,true);
     assert.equal((await workerApi(siteReq('/api/coaching/reserve','a',{instructorId:'teacher',startsAt,topic:'合成上課內容'}),store,requestEnv)).status,409);
     assert.equal(sql.prepare('SELECT count(*) AS n FROM coaching_bookings').get().n,1);
     assert.equal(sql.prepare('SELECT count(*) AS n FROM coaching_email_outbox').get().n,2);

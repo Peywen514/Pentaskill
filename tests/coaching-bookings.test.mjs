@@ -45,8 +45,11 @@ test('預約保留、時段競爭、跨帳號取消與 48 小時釋放',async()=
     await assert.rejects(completeCoaching(db,admin,review,now),e=>e.status===409);
     await assert.rejects(completeCoaching(db,admin,review,startsAt),e=>e.status===409);
     await assert.rejects(completeCoaching(db,{id:'other',email:'other@example.test'},review,startsAt+3600000),e=>e.status===409);
-    await completeCoaching(db,admin,review,startsAt+3600000);
-    await assert.rejects(completeCoaching(db,admin,review,startsAt+3600000),e=>e.status===409);
+    sql.exec('CREATE TABLE coaching_booking_end_times(booking_id TEXT PRIMARY KEY,ends_at INTEGER NOT NULL); CREATE TABLE coaching_requests(booking_id TEXT)');sql.prepare('INSERT INTO coaching_requests VALUES(?)').run(second.id);
+    await assert.rejects(completeCoaching(db,admin,review,startsAt+3600000,true),e=>e.status===409);assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM coaching_credit_ledger WHERE kind='consume'").get().n,0);
+    sql.prepare('INSERT INTO coaching_booking_end_times VALUES(?,?)').run(second.id,startsAt);await assert.rejects(completeCoaching(db,admin,review,startsAt+3600000,true),e=>e.status===409);sql.prepare('UPDATE coaching_booking_end_times SET ends_at=? WHERE booking_id=?').run(startsAt+7200000,second.id);await assert.rejects(completeCoaching(db,admin,review,startsAt+3600000,true),e=>e.status===409);
+    await completeCoaching(db,admin,review,startsAt+7200000,true);
+    await assert.rejects(completeCoaching(db,admin,review,startsAt+7200000,true),e=>e.status===409);
     assert.deepEqual([(await getOwnCoachingCredits(db,{id:'other'})).reserved,(await getOwnCoachingCredits(db,{id:'other'})).used],[0,1]);
     sql.prepare("UPDATE users SET active=0 WHERE id='admin'").run();
     await assert.rejects(refundCoaching(db,admin,{id:second.id,reason:'例外補堂'},startsAt+3600000),e=>e.status===409);

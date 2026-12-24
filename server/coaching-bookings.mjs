@@ -41,11 +41,13 @@ function notifyBooking(db,id,event,now){
     ON u.active=1 AND (u.role='admin' OR (u.role='instructor' AND u.id=b.instructor_id))
     WHERE b.id=? AND changes()=1 ON CONFLICT(booking_id,recipient_id,event) DO NOTHING`).bind(event,event,now,id);
 }
-export async function listAdminCoachingBookings(db){
+export async function listAdminCoachingBookings(db,useEndTimes=false){
   const rows=await db.prepare(`SELECT b.id,b.starts_at,b.topic,b.status,s.name AS student_name,i.name AS instructor_name,
+    ${useEndTimes?"(SELECT ends_at FROM coaching_booking_end_times WHERE booking_id=b.id)":"NULL"} AS ends_at,
+    ${useEndTimes?"EXISTS(SELECT 1 FROM coaching_requests WHERE booking_id=b.id)":"0"} AS requires_end_time,
     EXISTS(SELECT 1 FROM coaching_credit_ledger r WHERE r.reference_id=b.id AND r.kind='refund') AS refunded
     FROM coaching_bookings b JOIN users s ON s.id=b.user_id JOIN users i ON i.id=b.instructor_id ORDER BY b.starts_at DESC,b.id DESC LIMIT 201`).all();
-  return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,topic:r.topic,status:r.status,studentName:r.student_name,instructorName:r.instructor_name,refunded:!!r.refunded})),hasMore:rows.results.length>200};
+  return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,requiresEndTime:!!r.requires_end_time,topic:r.topic,status:r.status,studentName:r.student_name,instructorName:r.instructor_name,refunded:!!r.refunded})),hasMore:rows.results.length>200};
 }
 export async function listAdminCoachingCalendar(db,month){
   if(typeof month!=='string'||!/^(?:19[7-9]\d|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(month))throw new AuthError('月份格式不正確');
@@ -114,7 +116,7 @@ function validateReview(actor,input){
 export async function completeCoaching(db,actor,input,now=Date.now(),useEndTimes=false){
   validateReview(actor,input);
   const [changed]=await db.batch([
-    db.prepare(`UPDATE coaching_bookings SET status='completed',updated_at=? WHERE id=? AND status='reserved' AND ${useEndTimes?"COALESCE((SELECT ends_at FROM coaching_booking_end_times WHERE booking_id=coaching_bookings.id),starts_at+3600000)<=?":"starts_at+3600000<=?"} AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) RETURNING id`).bind(now,input.id,now,actor.id,actor.email),
+    db.prepare(`UPDATE coaching_bookings SET status='completed',updated_at=? WHERE id=? AND status='reserved' AND ${useEndTimes?"COALESCE((SELECT ends_at FROM coaching_booking_end_times WHERE booking_id=coaching_bookings.id),starts_at+3600000)<=? AND (NOT EXISTS(SELECT 1 FROM coaching_requests WHERE booking_id=coaching_bookings.id) OR EXISTS(SELECT 1 FROM coaching_booking_end_times WHERE booking_id=coaching_bookings.id)) AND NOT EXISTS(SELECT 1 FROM coaching_booking_end_times WHERE booking_id=coaching_bookings.id AND ends_at<=coaching_bookings.starts_at)":"starts_at+3600000<=?"} AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1) RETURNING id`).bind(now,input.id,now,actor.id,actor.email),
     db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'consume',1,id,?,?,? FROM coaching_bookings WHERE id=? AND changes()=1").bind(randomUUID(),actor.id,input.reason.trim(),now,input.id)
   ]);
   if(!changed.results.length)throw new AuthError('預約狀態、上課時間或管理員身分不正確',409);

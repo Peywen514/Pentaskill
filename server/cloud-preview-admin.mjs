@@ -67,7 +67,7 @@ export async function previewAdmin(request,env,ctx){
       if(url.pathname==='/api/catalog')return json(200,await new LearningStore(db).catalog(true));
       if(url.pathname==='/api/coaching-quote/list')return json(200,{...await listCoachingQuotes(db,Number(url.searchParams.get('page')??1)),siteOrigin:siteOrigin(env.QUOTE_SITE_ORIGIN)});
       if(url.pathname==='/api/finance')return json(200,await adminFinance(db,url.searchParams.get('month')));
-      if(url.pathname==='/api/coaching/bookings'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);return json(200,await listAdminCoachingBookings(db));}
+      if(url.pathname==='/api/coaching/bookings'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true')throw new AuthError('個教預約尚未開放',503);return json(200,await listAdminCoachingBookings(db,env.COACHING_REQUESTS_ENABLED==='true'));}
       if(url.pathname==='/api/coaching/calendar'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_BOOKINGS_ENABLED!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教行事曆尚未開放',503);if(url.searchParams.getAll('month').length!==1)throw new AuthError('月份格式不正確');return json(200,await listAdminCoachingCalendar(db,url.searchParams.get('month')));}
       if(url.pathname==='/api/coaching/requests'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);return json(200,await listCoachingRequests(db));}
       if(url.pathname==='/api/coaching/requests-page'){if(env.CLOUD_PREVIEW!=='true'||env.COACHING_REQUESTS_ENABLED!=='true')throw new AuthError('個教時間意願尚未開放',503);return json(200,await listCoachingRequestPage(db,null,url.searchParams));}
