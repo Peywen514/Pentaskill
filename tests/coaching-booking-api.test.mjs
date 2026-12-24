@@ -24,6 +24,7 @@ test('隔離個教排班及預約 API 限定管理員與各學員本人',async()
     const page=await (await previewAdmin(adminReq('/'),adminEnv,{access:actor})).text();assert.match(page,/個教排班與預約/);
     for(const title of ['專屬陪跑報價','薪資與月度統計','個教排班與預約'])assert.match(page,new RegExp('<details class="admin-category"><summary><h2>'+title+'</h2></summary>'));
     for(const title of ['學員時間意願','個教行事曆','預約通知','電子郵件狀態','學員預約'])assert.match(page,new RegExp('<details class="admin-subsection"><summary><h3>'+title+'</h3></summary>'));
+    assert.match(page,/<h3>學員預約<\/h3><\/summary><p>課程結束後才能確認已上課。<\/p>/);
     assert.doesNotMatch(page,/<details class="admin-(?:category|subsection)" open/);
     for(const id of ['quote-create','finance-income','coaching-slot-form','coaching-requests','coaching-calendar'])assert.match(page,new RegExp('id="'+id+'"'));
     const closed=await (await previewAdmin(adminReq('/'),{...adminEnv,COACHING_BOOKINGS_ENABLED:'false'},{access:actor})).text();assert.doesNotMatch(closed,/個教排班與預約/);
