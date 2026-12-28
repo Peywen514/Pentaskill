@@ -74,6 +74,10 @@ if(coachingPreview){
     sqlite.prepare('UPDATE coaching_booking_end_times SET ends_at=? WHERE booking_id=?').run(rows[0].starts_at,rows[0].id);
     sqlite.prepare('DELETE FROM coaching_booking_end_times WHERE booking_id=?').run(rows[1].id);
   }
+  if(process.argv[10]==='many-time-issues-demo'){
+    if(process.argv[9]!=='time-issues-demo')throw Error('Many time issues demo requires time-issues-demo');
+    sqlite.exec("UPDATE coaching_booking_end_times SET ends_at=(SELECT starts_at FROM coaching_bookings WHERE id=booking_id) WHERE booking_id IN (SELECT id FROM coaching_bookings WHERE status='reserved')");
+  }
   console.log('Synthetic coaching preview: student@example.test or teacher@example.test / synthetic-only-123 (memory only).');
 }
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.jpeg':'image/jpeg'};
