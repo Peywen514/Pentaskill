@@ -32,7 +32,7 @@ export async function listInstructorCoachingBookings(db,user,useEndTimes=false){
   return {bookings:rows.results.slice(0,200).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,requiresEndTime:!!r.requires_end_time,topic:r.topic,status:r.status,studentName:r.student_name})),hasMore:rows.results.length>200};
 }
 export async function listInstructorCoachingTimeIssues(db,user,params){
-  const raw=params.get('page')??'1';if(!validId(user?.id)||params.getAll('page').length>1||!/^[1-9]\d{0,8}$/.test(raw))throw new AuthError('頁數不正確');
+  const raw=params.get('page')??'1',focus=params.get('focus');if(!validId(user?.id)||params.getAll('page').length>1||params.getAll('focus').length>1||!/^[1-9]\d{0,8}$/.test(raw)||(focus!==null&&!validId(focus)))throw new AuthError('頁數或預約編號不正確');
   const rows=await db.prepare(`WITH ordered AS (
     SELECT b.id,ROW_NUMBER() OVER (ORDER BY b.starts_at DESC,b.id DESC) AS position
     FROM coaching_bookings b LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id
@@ -40,14 +40,14 @@ export async function listInstructorCoachingTimeIssues(db,user,params){
     AND (typeof(b.starts_at)<>'integer' OR b.starts_at NOT BETWEEN -8640000000000000 AND 8640000000000000
       OR (e.booking_id IS NOT NULL AND (typeof(e.ends_at)<>'integer' OR e.ends_at NOT BETWEEN -8640000000000000 AND 8640000000000000 OR e.ends_at<=b.starts_at))
       OR (e.booking_id IS NULL AND EXISTS(SELECT 1 FROM coaching_requests r WHERE r.booking_id=b.id)))
-    ), totals AS (SELECT COUNT(*) AS total FROM ordered), target AS (SELECT MIN(?,MAX(1,CAST((total+4)/5 AS INTEGER))) AS page FROM totals),
+    ), totals AS (SELECT COUNT(*) AS total FROM ordered), target AS (SELECT COALESCE((SELECT CAST((position-1)/5 AS INTEGER)+1 FROM ordered WHERE id=?),MIN(?,MAX(1,CAST((total+4)/5 AS INTEGER)))) AS page FROM totals),
     chosen AS (SELECT id,position FROM ordered WHERE position BETWEEN ((SELECT page FROM target)-1)*5+1 AND (SELECT page FROM target)*5)
     SELECT totals.total,target.page,chosen.position,b.id,
       CASE WHEN typeof(b.starts_at)='integer' AND b.starts_at BETWEEN -8640000000000000 AND 8640000000000000 THEN b.starts_at END AS starts_at,
       CASE WHEN typeof(e.ends_at)='integer' AND e.ends_at BETWEEN -8640000000000000 AND 8640000000000000 THEN e.ends_at END AS ends_at,
       (e.booking_id IS NOT NULL OR EXISTS(SELECT 1 FROM coaching_requests r WHERE r.booking_id=b.id)) AS requires_end_time,
       b.status,s.name AS student_name FROM totals CROSS JOIN target LEFT JOIN chosen ON 1=1 LEFT JOIN coaching_bookings b ON b.id=chosen.id
-      LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id LEFT JOIN users s ON s.id=b.user_id ORDER BY chosen.position`).bind(user.id,user.id,Number(raw)).all();
+      LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id LEFT JOIN users s ON s.id=b.user_id ORDER BY chosen.position`).bind(user.id,user.id,focus,Number(raw)).all();
   const first=rows.results[0],bookings=rows.results.filter(r=>r.id).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,requiresEndTime:!!r.requires_end_time,status:r.status,studentName:r.student_name}));
   return {bookings,page:first.page,total:first.total,pages:Math.ceil(first.total/5)};
 }
