@@ -34,11 +34,11 @@ export async function listInstructorCoachingBookings(db,user,useEndTimes=false){
 export async function listPersonalCoachingCalendar(db,user,month,audience){
   if(!validId(user?.id)||!['student','instructor'].includes(audience))throw new AuthError('未授權',403);
   const [start,end]=monthRange(month),instructor=audience==='instructor';
-  const rows=await db.prepare(`SELECT b.id,b.starts_at,e.ends_at,b.status,other.name AS other_name
+  const rows=await db.prepare(`SELECT b.id,b.starts_at,e.ends_at,b.status,other.name AS other_name,EXISTS(SELECT 1 FROM coaching_requests r WHERE r.booking_id=b.id) AS requires_end_time
     FROM coaching_bookings b JOIN users other ON other.id=${instructor?'b.user_id':'b.instructor_id'} LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id
     WHERE ${instructor?'b.instructor_id':'b.user_id'}=? AND EXISTS(SELECT 1 FROM users me WHERE me.id=? AND me.active=1${instructor?" AND me.role='instructor'":''})
     AND b.starts_at>=? AND b.starts_at<? AND b.status IN ('reserved','completed') ORDER BY b.starts_at,b.id LIMIT 1001`).bind(user.id,user.id,start,end).all();
-  return {month,bookings:rows.results.slice(0,1000).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,status:r.status,...(instructor?{studentName:r.other_name}:{instructorName:r.other_name})})),hasMore:rows.results.length>1000};
+  return {month,bookings:rows.results.slice(0,1000).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,requiresEndTime:!!r.requires_end_time,status:r.status,...(instructor?{studentName:r.other_name}:{instructorName:r.other_name})})),hasMore:rows.results.length>1000};
 }
 export async function listCoachingNotifications(db,user){
   const rows=await db.prepare(`SELECT n.id,n.event,n.created_at,n.read_at,b.starts_at,s.name AS student_name,CASE WHEN n.recipient_role='instructor' AND n.recipient_id<>b.instructor_id THEN NULL ELSE i.name END AS instructor_name
@@ -85,12 +85,12 @@ export async function listAdminCoachingBookingPage(db,params,useEndTimes=false){
 }
 export async function listAdminCoachingCalendar(db,month){
   const [start,end]=monthRange(month);
-  const rows=await db.prepare(`SELECT b.id,b.starts_at,e.ends_at,b.status,s.name AS student_name,i.name AS instructor_name
+  const rows=await db.prepare(`SELECT b.id,b.starts_at,e.ends_at,b.status,s.name AS student_name,i.name AS instructor_name,EXISTS(SELECT 1 FROM coaching_requests r WHERE r.booking_id=b.id) AS requires_end_time
     FROM coaching_bookings b JOIN users s ON s.id=b.user_id JOIN users i ON i.id=b.instructor_id
     LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id
     WHERE b.starts_at>=? AND b.starts_at<? AND b.status IN ('reserved','completed')
     ORDER BY b.starts_at,b.id LIMIT 1001`).bind(start,end).all();
-  return {month,bookings:rows.results.slice(0,1000).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,status:r.status,studentName:r.student_name,instructorName:r.instructor_name})),hasMore:rows.results.length>1000};
+  return {month,bookings:rows.results.slice(0,1000).map(r=>({id:r.id,startsAt:r.starts_at,endsAt:r.ends_at,requiresEndTime:!!r.requires_end_time,status:r.status,studentName:r.student_name,instructorName:r.instructor_name})),hasMore:rows.results.length>1000};
 }
 export async function listAdminCoachingSlots(db,now=Date.now()){
   const rows=await db.prepare(`SELECT s.instructor_id,s.starts_at,s.enabled,u.name,EXISTS(SELECT 1 FROM coaching_bookings b

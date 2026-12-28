@@ -35,3 +35,12 @@ test('台北時間上午、下午、晚上的已確認課程顯示文字、顏�
     for(const expected of ['上午 10:00','下午 14:00','晚上 19:00','#a52b34','#245da4','#237345','晚上（綠色）','15:30','合成0','合成1','合成2'])assert.ok(view.includes(expected),expected);
   }finally{if(original===undefined)delete globalThis.document;else globalThis.document=original}
 });
+
+test('時間資料異常時保留其他課程並提示核對',()=>{
+  const original=globalThis.document;class Node{constructor(){this.children=[];this.style={};this.events={};this.textContent=''}setAttribute(){}append(...items){this.children.push(...items)}replaceChildren(){this.children=[]}addEventListener(name,fn){this.events[name]=fn}}
+  try{
+    globalThis.document={createElement:()=>new Node()};const root=new Node();root._coachingCalendar={year:2026,month:12};const start=Date.parse('2026-12-28T10:00:00+08:00');
+    const entries=[{startsAt:start,endsAt:'bad-time',name:'錯誤時間'},{startsAt:start,endsAt:null,requiresEndTime:true,name:'缺少時間'},{startsAt:start,endsAt:start,name:'無效時間'},{startsAt:start,endsAt:start+3600000,name:'正常課程'},{startsAt:'bad-time',name:'開始錯誤'}];
+    renderCoachingCalendar(root,entries,e=>e.name);const view=JSON.stringify(root.children);assert.ok(view.includes('正常課程'));assert.ok(view.includes('錯誤時間'));assert.ok(view.includes('缺少時間'));assert.equal((view.match(/結束時間待核對/g)||[]).length,3);assert.ok(view.includes('部分課程的開始時間無法顯示'));
+  }finally{if(original===undefined)delete globalThis.document;else globalThis.document=original}
+});
