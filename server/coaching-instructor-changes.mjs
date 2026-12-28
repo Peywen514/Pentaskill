@@ -9,6 +9,8 @@ export async function changeCoachingInstructor(db,actor,input,now=Date.now()){
     const [updated]=await db.batch([
       db.prepare(`UPDATE coaching_bookings SET instructor_id=?,updated_at=?
         WHERE id=? AND instructor_id=? AND status='reserved' AND starts_at>?
+        AND (NOT EXISTS(SELECT 1 FROM coaching_requests WHERE booking_id=coaching_bookings.id) OR EXISTS(SELECT 1 FROM coaching_booking_end_times WHERE booking_id=coaching_bookings.id))
+        AND NOT EXISTS(SELECT 1 FROM coaching_booking_end_times WHERE booking_id=coaching_bookings.id AND ends_at<=coaching_bookings.starts_at)
         AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1)
         AND EXISTS(SELECT 1 FROM users WHERE id=? AND role='instructor' AND active=1)
         AND NOT EXISTS(SELECT 1 FROM coaching_bookings other LEFT JOIN coaching_booking_end_times e ON e.booking_id=other.id
@@ -22,7 +24,7 @@ export async function changeCoachingInstructor(db,actor,input,now=Date.now()){
         SELECT c.id,u.id,u.role FROM coaching_instructor_changes c JOIN coaching_bookings b ON b.id=c.booking_id JOIN users u
         ON u.active=1 AND (u.role='admin' OR (u.id=b.user_id AND u.role IN ('student','instructor','admin')) OR (u.role='instructor' AND u.id IN(c.old_instructor_id,c.new_instructor_id))) WHERE c.id=?`).bind(changeId)
     ]);
-    if(!updated.results.length)throw new AuthError('預約或講師狀態已變更，或新講師時間衝突；請重新整理並核對',409);
+    if(!updated.results.length)throw new AuthError('預約或講師狀態已變更、上課時間無效，或新講師時間衝突；請重新整理並核對',409);
     return {ok:true};
   }catch(error){if(error instanceof AuthError)throw error;if(/UNIQUE constraint failed/i.test(String(error.message)))throw new AuthError('新講師時間衝突，請重新核對',409);throw error}
 }

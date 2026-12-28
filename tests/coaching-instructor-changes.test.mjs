@@ -19,6 +19,16 @@ test('更換講師保留堂數及時間，核對衝堂、身分、狀態並通�
     await assert.rejects(changeCoachingInstructor(db,actor,input,now),e=>e.status===409);
     sql.exec("UPDATE coaching_bookings SET status='cancelled' WHERE id='conflict'");
     await assert.rejects(changeCoachingInstructor(db,{id:'a',email:'wrong@test'},input,now),e=>e.status===409);
+    sql.prepare("UPDATE coaching_booking_end_times SET ends_at=? WHERE booking_id='b'").run(start);
+    await assert.rejects(changeCoachingInstructor(db,actor,input,now),e=>e.status===409);
+    sql.exec("DELETE FROM coaching_booking_end_times WHERE booking_id='b'");
+    await assert.rejects(changeCoachingInstructor(db,actor,input,now),e=>e.status===409);
+    assert.equal(sql.prepare("SELECT instructor_id FROM coaching_bookings WHERE id='b'").get().instructor_id,'t');
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_instructor_changes').get().n,0);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_instructor_change_notices').get().n,0);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_change_email_outbox').get().n,0);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_audit').get().n,0);
+    sql.prepare("INSERT INTO coaching_booking_end_times VALUES('b',?)").run(start+7200000);
     sql.exec("CREATE TRIGGER synthetic_notice_failure BEFORE INSERT ON coaching_instructor_change_notices BEGIN SELECT RAISE(ABORT,'synthetic notice failure'); END");
     await assert.rejects(changeCoachingInstructor(db,actor,input,now),/synthetic notice failure/);
     assert.equal(sql.prepare("SELECT instructor_id FROM coaching_bookings WHERE id='b'").get().instructor_id,'t');
