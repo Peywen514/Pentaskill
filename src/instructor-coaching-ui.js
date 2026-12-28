@@ -1,4 +1,5 @@
 import {createMonthlyCoachingCalendar} from './coaching-monthly-calendar.js';
+import {formatCoachingRange} from './coaching-time.js';
 export async function mountInstructorCoaching(panel,request,isCurrent=()=>true){
   let bookings,notifications,changes;
   try{[bookings,notifications,changes]=await Promise.all([request('/api/instructor/coaching/bookings'),request('/api/instructor/coaching/notifications'),request('/api/coaching/instructor-changes').catch(()=>({notices:[]}))])}catch{return}
@@ -14,7 +15,7 @@ export async function mountInstructorCoaching(panel,request,isCurrent=()=>true){
     for(const n of notifications.notifications){const row=document.createElement('p'),text=document.createElement('span');text.textContent=(n.readAt?'':'未讀 · ')+(n.event==='reserved'?'新預約':'取消預約')+' · '+n.studentName+' · '+time(n.startsAt);row.append(text);
       if(!n.readAt){const button=document.createElement('button');button.type='button';button.textContent='標記已讀';button.addEventListener('click',async()=>{button.disabled=true;try{await request('/api/instructor/coaching/notification-read',{method:'POST',data:{id:n.id}});await reload()}catch(error){status.textContent=error.message;button.disabled=false}});row.append(' ',button)}notice.append(row)}
     list.replaceChildren();if(!bookings.bookings.length)list.textContent='目前沒有預約。';
-    for(const b of bookings.bookings){const row=document.createElement('p');row.textContent=time(b.startsAt)+(b.endsAt?' – '+time(b.endsAt):'')+' · '+b.studentName+' · '+({reserved:'已預約',cancelled:'已取消',completed:'已完成'}[b.status]??'處理中');list.append(row)}
+    for(const b of bookings.bookings){const row=document.createElement('p');row.textContent=formatCoachingRange(b)+' · '+b.studentName+' · '+({reserved:'已預約',cancelled:'已取消',completed:'已完成'}[b.status]??'處理中');list.append(row)}
     if(bookings.hasMore||notifications.hasMore){const more=document.createElement('p');more.textContent='資料較多，僅顯示近期紀錄。';list.append(more)}
   }
   let version=0;
