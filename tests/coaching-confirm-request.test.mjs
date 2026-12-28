@@ -58,6 +58,21 @@ test('確認需求原子保留堂數，衝突及堂數不足時不產生預約',
     assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_notifications').get().n,2);
     assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_audit').get().n,5);
     sql.exec("INSERT INTO coaching_credit_ledger VALUES('grant2','s2','grant',1,'order2',NULL,'合成',0),('expired','s2','grant',1,'order-expired',NULL,'合成',0); INSERT INTO coaching_credit_lots VALUES('grant2',2000000000000),('expired',1800000000001)");
+    // Both students have usable credit here, so a rejection cannot be mistaken for insufficient credit.
+    sql.exec("INSERT INTO coaching_requests VALUES('student-clash','s','','pending',NULL,1,1); INSERT INTO coaching_request_assignment(request_id,instructor_id,stage,updated_by,updated_at,revision) VALUES('student-clash','t2','agreed','a',1,'clash-revision')");
+    await assert.rejects(confirm({id:'r2',instructorId:'t',startsAt:start+3600000,endsAt:start+10800000},now),e=>e.status===409);
+    await assert.rejects(confirm({id:'student-clash',instructorId:'t2',startsAt:start+3600000,endsAt:start+10800000},now),e=>e.status===409);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_bookings').get().n,1);
+    assert.equal(sql.prepare("SELECT COUNT(*) n FROM coaching_credit_ledger WHERE kind='reserve'").get().n,1);
+    assert.equal(sql.prepare("SELECT COUNT(*) n FROM coaching_requests WHERE id IN ('r2','student-clash') AND status='pending'").get().n,2);
+    for(const id of ['a','s2','t']){
+      sql.prepare('UPDATE users SET active=0 WHERE id=?').run(id);
+      await assert.rejects(confirm({id:'r2',instructorId:'t',startsAt:start+10800000,endsAt:start+14400000},now),e=>e.status===409);
+      sql.prepare('UPDATE users SET active=1 WHERE id=?').run(id);
+    }
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_bookings').get().n,1);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_notifications').get().n,2);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_audit').get().n,5);
     await assert.rejects(confirm({id:'r2',instructorId:'t',startsAt:2000000000001,endsAt:2000003600001},now),e=>e.status===409);
     sql.exec("CREATE TRIGGER synthetic_notification_failure BEFORE INSERT ON coaching_notifications BEGIN SELECT RAISE(ABORT,'synthetic failure'); END");
     await assert.rejects(confirm({id:'r2',instructorId:'t',startsAt:start+10800000,endsAt:start+14400000},now),/synthetic failure/);
@@ -66,6 +81,9 @@ test('確認需求原子保留堂數，衝突及堂數不足時不產生預約',
     assert.equal(sql.prepare("SELECT COUNT(*) n FROM coaching_credit_ledger WHERE kind='reserve'").get().n,1);
     assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_audit').get().n,5);
     sql.exec('DROP TRIGGER synthetic_notification_failure');
+    const adjacent=await confirm({id:'r2',instructorId:'t',startsAt:start+7200000,endsAt:start+10800000},now);
+    assert.equal(sql.prepare('SELECT starts_at FROM coaching_bookings WHERE id=?').get(adjacent.id).starts_at,start+7200000);
+    assert.equal(sql.prepare("SELECT status FROM coaching_requests WHERE id='r2'").get().status,'confirmed');
     await assert.rejects(completeCoaching(db,actor,{id:b.id,reason:'合成確認'},start+3600000,true),e=>e.status===409);
     await completeCoaching(db,actor,{id:b.id,reason:'合成確認'},start+7200000,true);
     assert.equal(sql.prepare('SELECT status FROM coaching_bookings WHERE id=?').get(b.id).status,'completed');
