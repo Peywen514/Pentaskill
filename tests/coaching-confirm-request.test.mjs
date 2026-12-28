@@ -60,6 +60,8 @@ test('確認需求原子保留堂數，衝突及堂數不足時不產生預約',
     sql.exec("INSERT INTO coaching_credit_ledger VALUES('grant2','s2','grant',1,'order2',NULL,'合成',0),('expired','s2','grant',1,'order-expired',NULL,'合成',0); INSERT INTO coaching_credit_lots VALUES('grant2',2000000000000),('expired',1800000000001)");
     sql.prepare('UPDATE coaching_booking_end_times SET ends_at=? WHERE booking_id=?').run(start,b.id);
     await assert.rejects(confirm({id:'r2',instructorId:'t',startsAt:start+10800000,endsAt:start+14400000},now),e=>e.status===409);
+    sql.prepare('UPDATE coaching_booking_end_times SET ends_at=? WHERE booking_id=?').run('bad-time',b.id);
+    await assert.rejects(confirm({id:'r2',instructorId:'t',startsAt:start+10800000,endsAt:start+14400000},now),e=>e.status===409);
     sql.prepare('DELETE FROM coaching_booking_end_times WHERE booking_id=?').run(b.id);
     await assert.rejects(confirm({id:'r2',instructorId:'t',startsAt:start+10800000,endsAt:start+14400000},now),e=>e.status===409);
     assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_bookings').get().n,1);

@@ -20,6 +20,8 @@ test('更換講師保留堂數及時間，核對衝堂、身分、狀態並通�
     sql.prepare("UPDATE coaching_bookings SET starts_at=? WHERE id='conflict'").run(start-3600000);
     sql.prepare("INSERT INTO coaching_booking_end_times VALUES('conflict',?)").run(start-3600000);
     await assert.rejects(changeCoachingInstructor(db,actor,input,now),e=>e.status===409);
+    sql.exec("UPDATE coaching_booking_end_times SET ends_at='bad-time' WHERE booking_id='conflict'");
+    await assert.rejects(changeCoachingInstructor(db,actor,input,now),e=>e.status===409);
     sql.exec("DELETE FROM coaching_booking_end_times WHERE booking_id='conflict'; INSERT INTO coaching_requests VALUES('conflict-request','x','','confirmed','conflict',1,1)");
     await assert.rejects(changeCoachingInstructor(db,actor,input,now),e=>e.status===409);
     assert.equal(sql.prepare("SELECT instructor_id FROM coaching_bookings WHERE id='b'").get().instructor_id,'t');
@@ -29,6 +31,8 @@ test('更換講師保留堂數及時間，核對衝堂、身分、狀態並通�
     sql.exec("UPDATE coaching_bookings SET status='cancelled' WHERE id='conflict'");
     await assert.rejects(changeCoachingInstructor(db,{id:'a',email:'wrong@test'},input,now),e=>e.status===409);
     sql.prepare("UPDATE coaching_booking_end_times SET ends_at=? WHERE booking_id='b'").run(start);
+    await assert.rejects(changeCoachingInstructor(db,actor,input,now),e=>e.status===409);
+    sql.exec("UPDATE coaching_booking_end_times SET ends_at='bad-time' WHERE booking_id='b'");
     await assert.rejects(changeCoachingInstructor(db,actor,input,now),e=>e.status===409);
     sql.exec("DELETE FROM coaching_booking_end_times WHERE booking_id='b'");
     await assert.rejects(changeCoachingInstructor(db,actor,input,now),e=>e.status===409);

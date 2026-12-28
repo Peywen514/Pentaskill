@@ -12,7 +12,7 @@ export const coachingAdminJs=String.raw`(()=>{
   async function loadBooking(state,focus=true,page=state.page){
     if(state.busy){if(focus)state.refreshPending=true;return}state.busy=true;setBookingControls(state,true);state.message.textContent='載入預約中…';
     try{const query=new URLSearchParams({page:String(page),view:state.view});if(focus&&state.selected)query.set('focus',state.selected);const result=await api('/api/coaching/bookings-page?'+query);if(!form.isConnected)return;state.page=result.page;state.pages=result.pages;state.total=result.total;state.selected=result.bookings[0]?.id??null;renderBookings(state,result.bookings);state.message.textContent=''}
-    catch{state.message.textContent='預約暫時無法更新，請稍後重試。'}finally{state.busy=false;setBookingControls(state,false);if(state.refreshPending&&form.isConnected){state.refreshPending=false;loadBooking(state)}}
+    catch{state.message.textContent='預約暫時無法更新，請稍後重試。';const retry=document.createElement('button');retry.type='button';retry.textContent='重新載入';retry.addEventListener('click',()=>loadBooking(state,false,page));state.message.append(' ',retry)}finally{state.busy=false;setBookingControls(state,false);if(state.refreshPending&&form.isConnected){state.refreshPending=false;loadBooking(state)}}
   }
   function renderBookings(state,items){
     state.root.replaceChildren();state.controls=[];if(!items.length){state.root.textContent=state.view==='completed'?'目前沒有已上課紀錄。':state.view==='time-issues'?'目前沒有時間待核對的保留預約。':'目前沒有預約。';state.root.append(state.message);return}
