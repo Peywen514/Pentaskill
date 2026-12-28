@@ -33,6 +33,13 @@ test('預約保留、時段競爭、跨帳號取消與 48 小時釋放',async()=
     await assert.rejects(cancelCoaching(db,{id:'other'},booking.id,now),e=>e.status===409);
     await assert.rejects(cancelCoaching(db,{id:'student'},booking.id,startsAt-47*3600000),e=>e.status===409);
     assert.deepEqual([(await getOwnCoachingCredits(db,{id:'student'})).available,(await getOwnCoachingCredits(db,{id:'student'})).reserved],[0,1]);
+    sql.exec("CREATE TRIGGER synthetic_cancel_notification_failure BEFORE INSERT ON coaching_notifications WHEN NEW.event='cancelled' BEGIN SELECT RAISE(ABORT,'synthetic notification failure'); END");
+    await assert.rejects(cancelCoaching(db,{id:'student'},booking.id,now),/synthetic notification failure/);
+    assert.equal(sql.prepare('SELECT status FROM coaching_bookings WHERE id=?').get(booking.id).status,'reserved');
+    assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM coaching_credit_ledger WHERE kind='release' AND reference_id=?").get(booking.id).n,0);
+    assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM coaching_notifications WHERE event='cancelled' AND booking_id=?").get(booking.id).n,0);
+    assert.deepEqual([(await getOwnCoachingCredits(db,{id:'student'})).available,(await getOwnCoachingCredits(db,{id:'student'})).reserved],[0,1]);
+    sql.exec('DROP TRIGGER synthetic_cancel_notification_failure');
     await cancelCoaching(db,{id:'student'},booking.id,now);
     assert.deepEqual(sql.prepare("SELECT recipient_id FROM coaching_notifications WHERE event='cancelled' ORDER BY recipient_id").all().map(r=>r.recipient_id),['admin','teacher']);
     await assert.rejects(cancelCoaching(db,{id:'student'},booking.id,now),e=>e.status===409);
