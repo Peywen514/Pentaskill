@@ -44,3 +44,15 @@ test('時間資料異常時保留其他課程並提示核對',()=>{
     renderCoachingCalendar(root,entries,e=>e.name);const view=JSON.stringify(root.children);assert.ok(view.includes('正常課程'));assert.ok(view.includes('錯誤時間'));assert.ok(view.includes('缺少時間'));assert.equal((view.match(/結束時間待核對/g)||[]).length,3);assert.ok(view.includes('部分課程的開始時間無法顯示'));
   }finally{if(original===undefined)delete globalThis.document;else globalThis.document=original}
 });
+
+test('千筆課程只分組一次，保留同日順序及跨月台北日期',()=>{
+  const originalDocument=globalThis.document,OriginalFormat=Intl.DateTimeFormat;let formatters=0,partCalls=0;
+  class Node{constructor(){this.children=[];this.style={};this.events={};this.textContent=''}setAttribute(){}append(...items){this.children.push(...items)}replaceChildren(){this.children=[]}addEventListener(name,fn){this.events[name]=fn}}
+  try{
+    globalThis.document={createElement:()=>new Node()};Intl.DateTimeFormat=function(...args){formatters++;const real=new OriginalFormat(...args);return {format:real.format.bind(real),formatToParts(...values){partCalls++;return real.formatToParts(...values)}}};
+    const root=new Node();root._coachingCalendar={year:2026,month:12};const start=Date.parse('2026-12-28T10:00:00+08:00');
+    const entries=Array.from({length:1000},(_,i)=>({startsAt:start+i*1000,endsAt:start+i*1000+3600000,name:'課程'+i}));entries.push({startsAt:Date.parse('2026-12-31T16:30:00Z'),name:'一月課程'});
+    renderCoachingCalendar(root,entries,e=>e.name);assert.equal(formatters,3);assert.equal(partCalls,1001);const view=JSON.stringify(root.children);assert.ok(view.includes('課程0'));assert.ok(view.includes('課程999'));assert.ok(view.indexOf('課程0')<view.indexOf('課程999'));assert.ok(!view.includes('一月課程'));
+    root.children[0].children.at(-1).events.click();assert.equal(partCalls,2002);const next=JSON.stringify(root.children);assert.ok(next.includes('一月課程'));assert.ok(!next.includes('課程999'));
+  }finally{Intl.DateTimeFormat=OriginalFormat;if(originalDocument===undefined)delete globalThis.document;else globalThis.document=originalDocument}
+});
