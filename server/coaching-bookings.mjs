@@ -69,8 +69,10 @@ export async function listAdminCoachingBookings(db,useEndTimes=false){
 }
 export async function listAdminCoachingBookingPage(db,params,useEndTimes=false){
   const raw=params.get('page')??'1',focus=params.get('focus'),view=params.get('view')??'current';
-  if(params.getAll('page').length>1||params.getAll('focus').length>1||params.getAll('view').length>1||!/^[1-9]\d{0,8}$/.test(raw)||(focus!==null&&!validId(focus))||!['current','completed'].includes(view))throw new AuthError('頁數、分類或預約編號不正確');
-  const rows=await db.prepare(`WITH ordered AS (SELECT id,ROW_NUMBER() OVER (ORDER BY starts_at DESC,id DESC) AS position FROM coaching_bookings WHERE ${view==='completed'?"status='completed'":"status IN ('reserved','cancelled')"}),
+  if(params.getAll('page').length>1||params.getAll('focus').length>1||params.getAll('view').length>1||!/^[1-9]\d{0,8}$/.test(raw)||(focus!==null&&!validId(focus))||!['current','completed','time-issues'].includes(view))throw new AuthError('頁數、分類或預約編號不正確');
+  if(view==='time-issues'&&!useEndTimes)throw new AuthError('時間待核對清單尚未啟用',503);
+  const filter=view==='completed'?"status='completed'":view==='time-issues'?(useEndTimes?"status='reserved' AND (EXISTS(SELECT 1 FROM coaching_booking_end_times e WHERE e.booking_id=coaching_bookings.id AND e.ends_at<=coaching_bookings.starts_at) OR (NOT EXISTS(SELECT 1 FROM coaching_booking_end_times e WHERE e.booking_id=coaching_bookings.id) AND EXISTS(SELECT 1 FROM coaching_requests r WHERE r.booking_id=coaching_bookings.id)))":"0"):"status IN ('reserved','cancelled')";
+  const rows=await db.prepare(`WITH ordered AS (SELECT id,ROW_NUMBER() OVER (ORDER BY starts_at DESC,id DESC) AS position FROM coaching_bookings WHERE ${filter}),
     totals AS (SELECT COUNT(*) AS total FROM ordered), target AS (SELECT COALESCE((SELECT CAST((position-1)/5 AS INTEGER)+1 FROM ordered WHERE id=?),MIN(?,MAX(1,CAST((total+4)/5 AS INTEGER)))) AS page FROM totals),
     chosen AS (SELECT id,position FROM ordered WHERE position BETWEEN ((SELECT page FROM target)-1)*5+1 AND (SELECT page FROM target)*5)
     SELECT totals.total,target.page,chosen.position,b.id,b.starts_at,b.topic,b.status,s.name AS student_name,i.name AS instructor_name,

@@ -67,6 +67,13 @@ if(coachingPreview){
       if(n<2)await completeCoaching(db,admin,{id:booking.id,reason:'合成資料：已完成課程'},now,true);
     }
   }
+  if(process.argv[9]==='time-issues-demo'){
+    if(!longBookingDemo)throw Error('Time issues demo requires student-booking-pages-demo');
+    const rows=sqlite.prepare("SELECT b.id,b.starts_at FROM coaching_bookings b JOIN coaching_requests r ON r.booking_id=b.id WHERE b.status='reserved' ORDER BY b.starts_at LIMIT 2").all();
+    if(rows.length!==2)throw Error('Time issues demo requires two reserved bookings');
+    sqlite.prepare('UPDATE coaching_booking_end_times SET ends_at=? WHERE booking_id=?').run(rows[0].starts_at,rows[0].id);
+    sqlite.prepare('DELETE FROM coaching_booking_end_times WHERE booking_id=?').run(rows[1].id);
+  }
   console.log('Synthetic coaching preview: student@example.test or teacher@example.test / synthetic-only-123 (memory only).');
 }
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.jpeg':'image/jpeg'};
