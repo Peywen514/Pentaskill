@@ -17,6 +17,15 @@ test('更換講師保留堂數及時間，核對衝堂、身分、狀態並通�
     sql.exec("INSERT INTO coaching_credit_ledger VALUES('grant','s','grant',1,'order',NULL,'合成',0); INSERT INTO coaching_credit_lots VALUES('grant',2000000000000); INSERT INTO coaching_credit_ledger VALUES('reserve','s','reserve',1,'b','s','合成',1); INSERT INTO coaching_requests VALUES('r','s','','confirmed','b',1,1); INSERT INTO coaching_request_assignment VALUES('r','t','in_progress','a',1)");
     sql.prepare("INSERT INTO coaching_bookings VALUES('conflict','x','n',?,'合成課程','reserved',0,0)").run(start+3600000);
     await assert.rejects(changeCoachingInstructor(db,actor,input,now),e=>e.status===409);
+    sql.prepare("UPDATE coaching_bookings SET starts_at=? WHERE id='conflict'").run(start-3600000);
+    sql.prepare("INSERT INTO coaching_booking_end_times VALUES('conflict',?)").run(start-3600000);
+    await assert.rejects(changeCoachingInstructor(db,actor,input,now),e=>e.status===409);
+    sql.exec("DELETE FROM coaching_booking_end_times WHERE booking_id='conflict'; INSERT INTO coaching_requests VALUES('conflict-request','x','','confirmed','conflict',1,1)");
+    await assert.rejects(changeCoachingInstructor(db,actor,input,now),e=>e.status===409);
+    assert.equal(sql.prepare("SELECT instructor_id FROM coaching_bookings WHERE id='b'").get().instructor_id,'t');
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_instructor_changes').get().n,0);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_instructor_change_notices').get().n,0);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_audit').get().n,0);
     sql.exec("UPDATE coaching_bookings SET status='cancelled' WHERE id='conflict'");
     await assert.rejects(changeCoachingInstructor(db,{id:'a',email:'wrong@test'},input,now),e=>e.status===409);
     sql.prepare("UPDATE coaching_booking_end_times SET ends_at=? WHERE booking_id='b'").run(start);

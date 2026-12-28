@@ -104,7 +104,8 @@ export async function confirmCoachingRequest(db,actor,input,now=Date.now()){
         JOIN users s ON s.id=r.user_id AND s.active=1
         WHERE r.id=? AND r.status='pending' AND a.stage='agreed' AND a.instructor_id=? AND a.revision=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND email=? AND role='admin' AND active=1)
         AND NOT EXISTS(SELECT 1 FROM coaching_bookings b LEFT JOIN coaching_booking_end_times e ON e.booking_id=b.id
-          WHERE b.status='reserved' AND (b.instructor_id=i.id OR b.user_id=r.user_id) AND b.starts_at<? AND COALESCE(e.ends_at,b.starts_at+3600000)>?) RETURNING id`).bind(bookingId,input.startsAt,now,now,input.id,input.instructorId,input.expectedRevision,actor.id,actor.email,input.endsAt,input.startsAt),
+          WHERE b.status='reserved' AND (b.instructor_id=i.id OR b.user_id=r.user_id) AND b.starts_at<?
+          AND (e.ends_at<=b.starts_at OR (e.ends_at IS NULL AND EXISTS(SELECT 1 FROM coaching_requests existing WHERE existing.booking_id=b.id)) OR COALESCE(e.ends_at,b.starts_at+3600000)>?)) RETURNING id`).bind(bookingId,input.startsAt,now,now,input.id,input.instructorId,input.expectedRevision,actor.id,actor.email,input.endsAt,input.startsAt),
       db.prepare('INSERT INTO coaching_booking_end_times(booking_id,ends_at) SELECT id,? FROM coaching_bookings WHERE id=?').bind(input.endsAt,bookingId),
       db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,actor_id,reason,created_at) SELECT ?,user_id,'reserve',1,id,?,'管理員確認個教',? FROM coaching_bookings WHERE id=?").bind(randomUUID(),actor.id,now,bookingId),
       db.prepare("UPDATE coaching_requests SET status='confirmed',booking_id=?,updated_at=? WHERE id=? AND status='pending' AND EXISTS(SELECT 1 FROM coaching_bookings WHERE id=?)").bind(bookingId,now,input.id,bookingId),
@@ -114,6 +115,6 @@ export async function confirmCoachingRequest(db,actor,input,now=Date.now()){
         JOIN users u ON u.active=1 AND (u.role='admin' OR (u.role='instructor' AND u.id=b.instructor_id))
         WHERE b.id=? ON CONFLICT(booking_id,recipient_id,event) DO NOTHING`).bind(now,bookingId)
     ]);
-    if(!booking.results.length)throw new AuthError('需求、講師或時段狀態已變更，或上課時間衝突；請重新整理並核對安排',409);return {id:bookingId};
+    if(!booking.results.length)throw new AuthError('需求或講師狀態已變更、既有課程時間無效，或上課時間衝突；請重新整理並核對安排',409);return {id:bookingId};
   }catch(error){if(error instanceof AuthError)throw error;if(/insufficient available credits|no valid credit for booking|UNIQUE constraint failed|FOREIGN KEY constraint failed/i.test(String(error.message)))throw new AuthError('可用個教堂數不足、上課時已到期或時間衝突，請重新確認',409);throw error}
 }

@@ -58,6 +58,15 @@ test('確認需求原子保留堂數，衝突及堂數不足時不產生預約',
     assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_notifications').get().n,2);
     assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_audit').get().n,5);
     sql.exec("INSERT INTO coaching_credit_ledger VALUES('grant2','s2','grant',1,'order2',NULL,'合成',0),('expired','s2','grant',1,'order-expired',NULL,'合成',0); INSERT INTO coaching_credit_lots VALUES('grant2',2000000000000),('expired',1800000000001)");
+    sql.prepare('UPDATE coaching_booking_end_times SET ends_at=? WHERE booking_id=?').run(start,b.id);
+    await assert.rejects(confirm({id:'r2',instructorId:'t',startsAt:start+10800000,endsAt:start+14400000},now),e=>e.status===409);
+    sql.prepare('DELETE FROM coaching_booking_end_times WHERE booking_id=?').run(b.id);
+    await assert.rejects(confirm({id:'r2',instructorId:'t',startsAt:start+10800000,endsAt:start+14400000},now),e=>e.status===409);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_bookings').get().n,1);
+    assert.equal(sql.prepare("SELECT COUNT(*) n FROM coaching_credit_ledger WHERE kind='reserve'").get().n,1);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM coaching_notifications').get().n,2);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM admin_audit').get().n,5);
+    sql.prepare('INSERT INTO coaching_booking_end_times VALUES(?,?)').run(b.id,start+7200000);
     // Both students have usable credit here, so a rejection cannot be mistaken for insufficient credit.
     sql.exec("INSERT INTO coaching_requests VALUES('student-clash','s','','pending',NULL,1,1); INSERT INTO coaching_request_assignment(request_id,instructor_id,stage,updated_by,updated_at,revision) VALUES('student-clash','t2','agreed','a',1,'clash-revision')");
     await assert.rejects(confirm({id:'r2',instructorId:'t',startsAt:start+3600000,endsAt:start+10800000},now),e=>e.status===409);
