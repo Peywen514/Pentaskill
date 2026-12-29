@@ -2,6 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mountInstructorCoaching} from '../src/instructor-coaching-ui.js';
 
+test('講師變更通知讀取失敗明示並可重試，更新失敗保留通知',async()=>{
+  const previousDocument=globalThis.document,previousTimer=globalThis.setTimeout;
+  class Node{constructor(){this.children=[];this.style={};this.events={};this._text='';this.isConnected=true}set textContent(value){this._text=value;this.children=[]}get textContent(){return this._text}setAttribute(){}append(...items){this.children.push(...items)}replaceChildren(){this.children=[];this._text=''}addEventListener(name,fn){this.events[name]=fn}}
+  try{
+    let timer,fail=true;globalThis.document={createElement:()=>new Node()};globalThis.setTimeout=fn=>{timer=fn;return 0};const nodes=Object.fromEntries(['[data-calendar]','[data-notifications]','[data-notification-status]','[data-time-issues]','[data-bookings]'].map(x=>[x,new Node()])),panel=new Node();panel.querySelector=x=>nodes[x];
+    const request=async path=>{if(path==='/api/coaching/instructor-changes'){if(fail)throw Error('offline');return {notices:[{formerInstructor:true,studentName:'合成學員',startsAt:Date.now()}]}}if(path.endsWith('/bookings'))return {bookings:[]};if(path.endsWith('/notifications'))return {notifications:[]};if(path.includes('/time-issues?'))return {bookings:[],page:1,pages:0,total:0};if(path.includes('/calendar?'))return {bookings:[]};throw Error('unexpected')};
+    await mountInstructorCoaching(panel,request);const status=nodes['[data-notification-status]'],notices=nodes['[data-notifications]'];assert.match(status.textContent,/不能視為沒有通知/);assert.notEqual(notices.textContent,'目前沒有通知。');fail=false;status.children.at(-1).events.click();await new Promise(setImmediate);assert.equal(status.textContent,'');assert.match(notices.children[0].children[0].textContent,/合成學員/);fail=true;timer();await new Promise(setImmediate);assert.match(status.textContent,/不能視為沒有通知/);assert.match(notices.children[0].children[0].textContent,/合成學員/);
+  }finally{globalThis.document=previousDocument;globalThis.setTimeout=previousTimer}
+});
+
 test('講師初次載入失敗不顯示無預約，重試後恢復資料',async()=>{
   const previousDocument=globalThis.document,previousTimer=globalThis.setTimeout;
   class Node{constructor(){this.children=[];this.style={};this.events={};this.textContent='';this.isConnected=true}setAttribute(){}append(...items){this.children.push(...items)}replaceChildren(...items){this.children=items}addEventListener(name,fn){this.events[name]=fn}}

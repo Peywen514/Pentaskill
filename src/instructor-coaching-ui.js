@@ -2,11 +2,11 @@ import {createMonthlyCoachingCalendar} from './coaching-monthly-calendar.js';
 import {formatCoachingRange,hasCoachingTimeIssue} from './coaching-time.js';
 export async function mountInstructorCoaching(panel,request,isCurrent=()=>true){
   let bookings,notifications,changes;
-  try{[bookings,notifications,changes]=await Promise.all([request('/api/instructor/coaching/bookings'),request('/api/instructor/coaching/notifications'),request('/api/coaching/instructor-changes').catch(()=>({notices:[]}))])}catch{
+  try{[bookings,notifications,changes]=await Promise.all([request('/api/instructor/coaching/bookings'),request('/api/instructor/coaching/notifications'),request('/api/coaching/instructor-changes').catch(()=>null)])}catch{
     if(!panel.isConnected||!isCurrent())return;
     const message=document.createElement('p'),retry=document.createElement('button');message.setAttribute('role','status');message.textContent='預約資料暫時無法載入，無法判斷是否有時間待核對的預約。';retry.type='button';retry.textContent='重新載入';retry.addEventListener('click',()=>{retry.disabled=true;mountInstructorCoaching(panel,request,isCurrent)});panel.replaceChildren(message,retry);return;
   }
-  if(!panel.isConnected||!isCurrent())return;
+  if(!panel.isConnected||!isCurrent())return;let changeUnavailable=!changes;changes??={notices:[]};
   panel.innerHTML='<section data-time-issues aria-label="時間待核對的預約"></section><h3>我的個教行事曆</h3><div data-calendar></div><h3>預約通知</h3><p data-notification-status role="status" aria-live="polite"></p><div data-notifications></div><h3>我的預約</h3><div data-bookings></div>';
   const status=panel.querySelector('[data-notification-status]'),timeIssues=panel.querySelector('[data-time-issues]'),notice=panel.querySelector('[data-notifications]'),list=panel.querySelector('[data-bookings]');
   const calendarController=createMonthlyCoachingCalendar(panel.querySelector('[data-calendar]'),request,{path:'/api/instructor/coaching/calendar',isCurrent,legacy:()=>bookings,labelFor:b=>b.studentName+' · '+({reserved:'已預約',completed:'已完成'}[b.status]??'處理中')});
@@ -30,7 +30,7 @@ export async function mountInstructorCoaching(panel,request,isCurrent=()=>true){
     if(issueError){const note=document.createElement('p'),retry=document.createElement('button');note.setAttribute('role','status');note.textContent=issueError;retry.type='button';retry.textContent='重新載入';retry.addEventListener('click',()=>loadTimeIssues(issueRetryPage,issueRetryFocus));note.append(' ',retry);timeIssues.append(note)}
   }
   function render(){
-    notice.replaceChildren();if(!notifications.notifications.length&&!changes.notices.length)notice.textContent='目前沒有通知。';
+    notice.replaceChildren();if(!notifications.notifications.length&&!changes.notices.length&&!changeUnavailable)notice.textContent='目前沒有通知。';
     for(const n of changes.notices){const row=document.createElement('p'),text=document.createElement('span');text.textContent=(n.id?(n.readAt?'已讀 · ':'未讀 · '):'')+(n.formerInstructor?(Number.isFinite(n.startsAt)?originalTime(n.startsAt,n.endsAt)+' · ':'')+(n.studentName?'學員：'+n.studentName+' · ':'')+'原授課安排因講師異動或其他原因等取消':'講師變更 · '+n.studentName+' · '+time(n.startsAt)+' · '+n.oldInstructor+' → '+n.newInstructor);row.append(text);if(n.id&&!n.readAt){const button=document.createElement('button');button.type='button';button.textContent='標記已讀';button.addEventListener('click',async()=>{button.disabled=true;++version;try{await request('/api/coaching/instructor-change-read',{method:'POST',data:{id:n.id}});await reload()}catch(error){status.textContent=error.message;button.disabled=false}});row.append(' ',button)}notice.append(row)}
     for(const n of notifications.notifications){const row=document.createElement('p'),text=document.createElement('span');text.textContent=(n.readAt?'':'未讀 · ')+(n.event==='reserved'?'新預約':'取消預約')+' · '+n.studentName+' · '+time(n.startsAt);row.append(text);
       if(!n.readAt){const button=document.createElement('button');button.type='button';button.textContent='標記已讀';button.addEventListener('click',async()=>{button.disabled=true;try{await request('/api/instructor/coaching/notification-read',{method:'POST',data:{id:n.id}});await reload()}catch(error){status.textContent=error.message;button.disabled=false}});row.append(' ',button)}notice.append(row)}
@@ -39,6 +39,7 @@ export async function mountInstructorCoaching(panel,request,isCurrent=()=>true){
     if(bookings.hasMore||notifications.hasMore){const more=document.createElement('p');more.textContent='資料較多，僅顯示近期紀錄。';list.append(more)}
   }
   let version=0;
-  async function reload(){const current=++version,next=await Promise.all([request('/api/instructor/coaching/bookings'),request('/api/instructor/coaching/notifications'),request('/api/coaching/instructor-changes').catch(()=>({notices:[]}))]);if(current===version&&panel.isConnected&&isCurrent()){[bookings,notifications,changes]=next;render();calendarController.refresh();loadTimeIssues(issueRequestedPage,issueRequestedFocus)}}
-  render();loadTimeIssues();calendarController.refresh();const refresh=()=>{if(!panel.isConnected||!isCurrent())return;reload().catch(()=>{if(panel.isConnected)status.textContent='暫時無法更新預約，請稍後重試。'}).finally(()=>{if(panel.isConnected&&isCurrent())setTimeout(refresh,30000)})};setTimeout(refresh,30000);
+  function renderChangeStatus(){status.textContent='';if(changeUnavailable){status.textContent='講師變更通知暫時無法更新，不能視為沒有通知。';const retry=document.createElement('button');retry.type='button';retry.textContent='重新載入通知';retry.addEventListener('click',()=>{retry.disabled=true;reload().catch(()=>{if(panel.isConnected&&isCurrent())renderChangeStatus()})});status.append(' ',retry)}}
+  async function reload(){const current=++version,next=await Promise.all([request('/api/instructor/coaching/bookings'),request('/api/instructor/coaching/notifications'),request('/api/coaching/instructor-changes').catch(()=>null)]);if(current===version&&panel.isConnected&&isCurrent()){bookings=next[0];notifications=next[1];changeUnavailable=!next[2];if(next[2])changes=next[2];render();renderChangeStatus();calendarController.refresh();loadTimeIssues(issueRequestedPage,issueRequestedFocus)}}
+  render();renderChangeStatus();loadTimeIssues();calendarController.refresh();const refresh=()=>{if(!panel.isConnected||!isCurrent())return;reload().catch(()=>{if(panel.isConnected&&isCurrent()){if(changeUnavailable)renderChangeStatus();else status.textContent='暫時無法更新預約，請稍後重試。'}}).finally(()=>{if(panel.isConnected&&isCurrent())setTimeout(refresh,30000)})};setTimeout(refresh,30000);
 }
