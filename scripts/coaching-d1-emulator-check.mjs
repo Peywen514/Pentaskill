@@ -1,0 +1,29 @@
+// Local ephemeral Miniflare D1 only: no Wrangler configuration or remote binding.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+import {createCoachingRequest,assignCoachingRequest,confirmCoachingRequest} from '../server/coaching-requests.mjs';
+import {cancelCoaching} from '../server/coaching-bookings.mjs';
+
+// Migration triggers contain internal semicolons, so treat each trigger as one statement.
+function statements(source){let rest=source.replace(/^\s*--.*$/gm,'').trim();const result=[];while(rest){let end;if(/^CREATE\s+TRIGGER\b/i.test(rest)){const match=/(?:;[ \t]*END[ \t]*;|^[ \t]*END[ \t]*;)/im.exec(rest);if(!match)throw Error('Unterminated migration trigger');end=match.index+match[0].length}else{end=rest.indexOf(';')+1;if(!end)throw Error('Unterminated migration statement')}result.push(rest.slice(0,end));rest=rest.slice(end).trim()}return result}
+const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',compatibilityDate:'2026-10-23',d1Databases:['DB']}));
+try{
+  const db=await mf.getD1Database('DB');
+  for(const name of ['0001_members.sql','0002_learning.sql','0009_coaching_credit_ledger.sql','0011_coaching_bookings.sql','0012_coaching_credit_lots.sql','0015_coaching_slots.sql','0016_coaching_notifications.sql','0017_coaching_email_outbox.sql','0018_coaching_requests.sql','0019_coaching_request_assignment.sql','0020_coaching_assignment_confirmed.sql','0021_coaching_explicit_credit_lot.sql','0022_coaching_instructor_changes.sql','0023_instructor_change_times.sql','0024_instructor_change_email_outbox.sql','0025_instructor_change_notice_read.sql','0026_coaching_assignment_revision.sql','0027_coaching_request_idempotency.sql'])for(const sql of statements(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8')))await db.prepare(sql).run();
+  for(const [id,role] of [['admin','admin'],['teacher','instructor'],['student','student'],['other','student']])await db.prepare('INSERT INTO users(id,email,name,password_hash,role,active,created_at) VALUES(?,?,?,?,?,1,?)').bind(id,id+'@example.test',id,'synthetic',role,1).run();
+  const now=Date.now(),admin={id:'admin',email:'admin@example.test'},startsAt=now+10*86400000,day=new Date(startsAt+8*3600000).toISOString().slice(0,10);
+  for(const id of ['student','other']){await db.prepare("INSERT INTO coaching_credit_ledger(id,user_id,kind,quantity,reference_id,reason,created_at) VALUES(?,?,'grant',1,?,'synthetic',?)").bind('grant-'+id,id,'order-'+id,now).run();await db.prepare('INSERT INTO coaching_credit_lots(grant_id,expires_at) VALUES(?,?)').bind('grant-'+id,startsAt+86400000).run()}
+  async function arranged(id){const request=await createCoachingRequest(db,{id},{clientRequestId:randomUUID(),topic:'合成測試',preferences:[{day,period:'afternoon'}]},now);const assignment=await assignCoachingRequest(db,admin,{id:request.id,instructorId:'teacher',stage:'agreed',expectedRevision:null},now);return {id:request.id,instructorId:'teacher',expectedRevision:assignment.revision,startsAt,endsAt:startsAt+7200000}}
+  const first=await arranged('student');
+  await db.prepare("CREATE TRIGGER synthetic_fail_notice BEFORE INSERT ON coaching_notifications WHEN NEW.event='reserved' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;").run();
+  await assert.rejects(confirmCoachingRequest(db,admin,first,now),/synthetic failure/);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM coaching_bookings').first()).n,0);assert.equal((await db.prepare('SELECT COUNT(*) n FROM coaching_booking_end_times').first()).n,0);assert.equal((await db.prepare("SELECT COUNT(*) n FROM coaching_credit_ledger WHERE kind='reserve'").first()).n,0);assert.equal((await db.prepare('SELECT status FROM coaching_requests WHERE id=?').bind(first.id).first()).status,'pending');assert.equal((await db.prepare("SELECT COUNT(*) n FROM admin_audit WHERE action='coaching.request.confirm'").first()).n,0);assert.equal((await db.prepare('SELECT COUNT(*) n FROM coaching_email_outbox').first()).n,0);
+  await db.prepare('DROP TRIGGER synthetic_fail_notice').run();const booking=await confirmCoachingRequest(db,admin,first,now);await assert.rejects(confirmCoachingRequest(db,admin,first,now),e=>e.status===409);
+  await db.prepare("CREATE TRIGGER synthetic_fail_cancel BEFORE INSERT ON coaching_notifications WHEN NEW.event='cancelled' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;").run();
+  await assert.rejects(cancelCoaching(db,{id:'student'},booking.id,now),/synthetic failure/);assert.equal((await db.prepare('SELECT status FROM coaching_bookings WHERE id=?').bind(booking.id).first()).status,'reserved');assert.equal((await db.prepare("SELECT COUNT(*) n FROM coaching_credit_ledger WHERE kind='release'").first()).n,0);assert.equal((await db.prepare("SELECT COUNT(*) n FROM coaching_notifications WHERE event='cancelled'").first()).n,0);
+  await db.prepare('DROP TRIGGER synthetic_fail_cancel').run();await cancelCoaching(db,{id:'student'},booking.id,now);await assert.rejects(cancelCoaching(db,{id:'student'},booking.id,now),e=>e.status===409);assert.equal((await db.prepare("SELECT COUNT(*) n FROM coaching_credit_ledger WHERE kind='release'").first()).n,1);
+  const a=await arranged('student'),b=await arranged('other'),results=await Promise.allSettled([confirmCoachingRequest(db,admin,a,now),confirmCoachingRequest(db,admin,b,now)]);assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal(results.filter(r=>r.status==='rejected').length,1);assert.equal(results.find(r=>r.status==='rejected').reason.status,409);assert.equal((await db.prepare("SELECT COUNT(*) n FROM coaching_bookings WHERE status='reserved'").first()).n,1);
+  console.log('本機 Miniflare D1 模擬器：確認／取消通知故障回滾、重複操作與同時段競爭通過；非雲端 D1 驗收。');
+}finally{await mf.dispose()}
