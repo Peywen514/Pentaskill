@@ -10,7 +10,7 @@ export function createMonthlyCoachingCalendar(root,request,{path,labelFor,isCurr
     if(!valid())return;if(!root._coachingCalendar)show([]);if(unsupported){showLegacy();return}
     const state=root._coachingCalendar,month=String(state.year).padStart(4,'0')+'-'+String(state.month).padStart(2,'0'),current=++version,loading=document.createElement('p');loading.textContent='正在載入本月課程…';root.append(loading);
     try{const result=await request(path+'?month='+encodeURIComponent(month));if(current!==version||!valid())return;show(result.bookings,result.hasMore?'本月課程資料過多，行事曆僅顯示前 1000 筆，請勿視為完整。':'')}
-    catch(error){if(current!==version||!valid())return;if(error.status===404){unsupported=true;showLegacy();return}show([],'本月課程暫時無法載入，請稍後重試；此畫面不代表沒有課程。')}
+    catch(error){if(current!==version||!valid())return;if(error.status===404){unsupported=true;showLegacy();return}show([]);const note=document.createElement('p'),retry=document.createElement('button');note.setAttribute('role','status');note.textContent='本月課程暫時無法載入；此畫面不代表沒有課程。';retry.type='button';retry.textContent='重新載入本月課程';retry.addEventListener('click',()=>{if(!valid()||retry.disabled)return;retry.disabled=true;refresh()});note.append(' ',retry);root.append(note)}
   }
   return {refresh,refreshLegacy(){if(unsupported&&valid())showLegacy()}};
 }
