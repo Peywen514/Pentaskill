@@ -2,16 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mountCoachingRequests} from '../src/coaching-request-ui.js';
 
-test('學員初次載入失敗顯示狀態並可重試，離開頁面後不新增提示',async()=>{
-  const savedDocument=globalThis.document;
-  class Node{constructor(){this.children=[];this.textContent='';this.isConnected=true}append(...items){for(const item of items){item.parent=this;this.children.push(item)}}setAttribute(){}remove(){this.parent.children=this.parent.children.filter(item=>item!==this);this.isConnected=false}}
+test('學員意願初次載入失敗時仍可查看預約，並可重試意願',async()=>{
+  const savedDocument=globalThis.document,savedTimer=globalThis.setTimeout;
+  class Node{constructor(){this.children=[];this.style={};this.textContent='';this.isConnected=true}append(...items){for(const item of items){if(typeof item==='object')item.parent=this;this.children.push(item)}}setAttribute(){}addEventListener(){}replaceChildren(){this.children=[];this.textContent=''}remove(){this.parent.children=this.parent.children.filter(item=>item!==this);this.isConnected=false}}
   try{
-    globalThis.document={createElement:()=>new Node()};const root=new Node();let calls=0;
-    const request=async()=>{calls++;throw Error('offline')};
-    assert.equal(await mountCoachingRequests(root,request),false);assert.match(root.children[0].children[0].textContent,/無法判斷時間意願及預約狀態/);
-    const retry=root.children[0].children[1];assert.equal(retry.textContent,'重新載入');retry.onclick();await new Promise(setImmediate);assert.equal(calls,2);assert.equal(root.children.length,1);assert.match(root.children[0].children[0].textContent,/暫時無法載入/);
-    root.isConnected=false;await mountCoachingRequests(root,request);assert.equal(root.children.length,1);
-  }finally{globalThis.document=savedDocument}
+    globalThis.document={createElement:()=>new Node()};globalThis.setTimeout=()=>0;const root=new Node();let calls=0;
+    const request=async path=>{if(path.includes('requests-by-time')){calls++;throw Error('offline')}if(path.includes('bookings-by-time'))return {bookings:[{id:'b',startsAt:Date.now(),status:'completed',instructorName:'合成講師'}],page:1,pages:1,total:1};if(path.includes('/calendar?'))return {bookings:[]};throw Error('unexpected')};
+    assert.equal(await mountCoachingRequests(root,request),false);await new Promise(setImmediate);assert.equal(root.children[0].children[1].textContent,'我的個教預約');assert.match(root.children[0].children[2].children[0].textContent,/合成講師/);assert.match(root.children[0].children[0].textContent,/講師變更通知暫時無法載入/);assert.match(root.children[1].children[0].textContent,/時間意願暫時無法載入/);
+    const retry=root.children[1].children[1];assert.equal(retry.textContent,'重新載入時間意願');retry.onclick();await new Promise(setImmediate);assert.equal(calls,2);assert.equal(root.children.length,2);assert.match(root.children[0].children[2].children[0].textContent,/合成講師/);
+    root.isConnected=false;await mountCoachingRequests(root,request);assert.equal(root.children.length,2);
+  }finally{globalThis.document=savedDocument;globalThis.setTimeout=savedTimer}
+});
+
+test('學員意願服務恢復後移除備用預約區並顯示正常介面',async()=>{
+  const savedDocument=globalThis.document,savedTimer=globalThis.setTimeout;
+  class Node{constructor(){this.children=[];this.style={};this.events={};this.textContent='';this.value='';this.isConnected=true}append(...items){for(const item of items){if(typeof item==='object')item.parent=this;this.children.push(item)}}setAttribute(){}addEventListener(name,fn){this.events[name]=fn}replaceChildren(){this.children=[];this.textContent=''}remove(){this.parent.children=this.parent.children.filter(item=>item!==this);this.isConnected=false}}
+  try{
+    const formSection=new Node(),form=new Node(),status=new Node(),choices=new Node(),requests=new Node(),add=new Node(),day=new Node(),topic=new Node(),button=new Node();form.elements={namedItem:name=>name==='day'?day:topic};form.querySelector=()=>button;form.querySelectorAll=()=>[];formSection.querySelector=selector=>({'form':form,'[role=status]':status,'[data-choices]':choices,'[data-requests]':requests,'[data-add]':add}[selector]);
+    let sections=0,fail=true;globalThis.document={createElement:tag=>tag==='section'&&++sections===3?formSection:new Node()};globalThis.setTimeout=()=>0;const root=new Node();
+    const request=async path=>{if(path.includes('requests-by-time')){if(fail)throw Error('offline');return {requests:[],page:1,hasMore:false}}if(path.includes('bookings-by-time'))return {bookings:[],page:1,pages:0,total:0};if(path.includes('/calendar?'))return {bookings:[]};if(path==='/api/coaching/instructor-changes')return {notices:[]};throw Error('unexpected')};
+    await mountCoachingRequests(root,request);await new Promise(setImmediate);fail=false;root.children[1].children[1].onclick();await new Promise(setImmediate);assert.equal(root.children.length,2);assert.equal(root.children[0].children[1].textContent,'我的個教預約');assert.equal(root.children[1],formSection);assert.equal(requests.textContent,'目前沒有時間意願。');
+  }finally{globalThis.document=savedDocument;globalThis.setTimeout=savedTimer}
 });
 
 test('學員意願自動更新不覆蓋草稿，舊回應不覆蓋新狀態，送出成功後讀取失敗不誤報',async()=>{
