@@ -2,6 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mountInstructorCoaching} from '../src/instructor-coaching-ui.js';
 
+test('講師初次載入失敗不顯示無預約，重試後恢復資料',async()=>{
+  const previousDocument=globalThis.document,previousTimer=globalThis.setTimeout;
+  class Node{constructor(){this.children=[];this.style={};this.events={};this.textContent='';this.isConnected=true}setAttribute(){}append(...items){this.children.push(...items)}replaceChildren(...items){this.children=items}addEventListener(name,fn){this.events[name]=fn}}
+  try{
+    globalThis.document={createElement:()=>new Node()};globalThis.setTimeout=()=>0;
+    const nodes=Object.fromEntries(['[data-calendar]','[data-notifications]','[data-notification-status]','[data-time-issues]','[data-bookings]'].map(x=>[x,new Node()])),panel=new Node();panel.querySelector=x=>nodes[x];let fail=true;
+    const request=async path=>{if(path.endsWith('/bookings')){if(fail)throw Error('offline');return {bookings:[]}}if(path.endsWith('/notifications'))return {notifications:[]};if(path.includes('/time-issues?'))return {bookings:[],page:1,pages:0,total:0};if(path.includes('/calendar?'))return {bookings:[]};return {notices:[]}};
+    await mountInstructorCoaching(panel,request);assert.match(panel.children[0].textContent,/無法判斷/);assert.equal(panel.children[1].textContent,'重新載入');
+    fail=false;panel.children[1].events.click();await new Promise(setImmediate);assert.equal(nodes['[data-bookings]'].textContent,'目前沒有預約。');
+  }finally{globalThis.document=previousDocument;globalThis.setTimeout=previousTimer}
+});
+
 test('原講師畫面顯示原日期、時間及學員，跨日顯示結束日期且不顯示接替講師',async()=>{
   const previousDocument=globalThis.document,previousTimer=globalThis.setTimeout;
   class Node{constructor(){this.children=[];this.style={};this.events={};this.textContent='';this.isConnected=true}setAttribute(){}append(...items){this.children.push(...items)}replaceChildren(){this.children=[]}addEventListener(name,fn){this.events[name]=fn}}

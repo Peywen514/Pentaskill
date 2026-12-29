@@ -2,7 +2,10 @@ import {createMonthlyCoachingCalendar} from './coaching-monthly-calendar.js';
 import {formatCoachingRange,hasCoachingTimeIssue} from './coaching-time.js';
 export async function mountInstructorCoaching(panel,request,isCurrent=()=>true){
   let bookings,notifications,changes;
-  try{[bookings,notifications,changes]=await Promise.all([request('/api/instructor/coaching/bookings'),request('/api/instructor/coaching/notifications'),request('/api/coaching/instructor-changes').catch(()=>({notices:[]}))])}catch{return}
+  try{[bookings,notifications,changes]=await Promise.all([request('/api/instructor/coaching/bookings'),request('/api/instructor/coaching/notifications'),request('/api/coaching/instructor-changes').catch(()=>({notices:[]}))])}catch{
+    if(!panel.isConnected||!isCurrent())return;
+    const message=document.createElement('p'),retry=document.createElement('button');message.setAttribute('role','status');message.textContent='預約資料暫時無法載入，無法判斷是否有時間待核對的預約。';retry.type='button';retry.textContent='重新載入';retry.addEventListener('click',()=>{retry.disabled=true;mountInstructorCoaching(panel,request,isCurrent)});panel.replaceChildren(message,retry);return;
+  }
   if(!panel.isConnected||!isCurrent())return;
   panel.innerHTML='<section data-time-issues aria-label="時間待核對的預約"></section><h3>我的個教行事曆</h3><div data-calendar></div><h3>預約通知</h3><p data-notification-status role="status" aria-live="polite"></p><div data-notifications></div><h3>我的預約</h3><div data-bookings></div>';
   const status=panel.querySelector('[data-notification-status]'),timeIssues=panel.querySelector('[data-time-issues]'),notice=panel.querySelector('[data-notifications]'),list=panel.querySelector('[data-bookings]');
