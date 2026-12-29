@@ -2,6 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mountCoachingRequests} from '../src/coaching-request-ui.js';
 
+test('學員初次載入失敗顯示狀態並可重試，離開頁面後不新增提示',async()=>{
+  const savedDocument=globalThis.document;
+  class Node{constructor(){this.children=[];this.textContent='';this.isConnected=true}append(...items){for(const item of items){item.parent=this;this.children.push(item)}}setAttribute(){}remove(){this.parent.children=this.parent.children.filter(item=>item!==this);this.isConnected=false}}
+  try{
+    globalThis.document={createElement:()=>new Node()};const root=new Node();let calls=0;
+    const request=async()=>{calls++;throw Error('offline')};
+    assert.equal(await mountCoachingRequests(root,request),false);assert.match(root.children[0].children[0].textContent,/無法判斷時間意願及預約狀態/);
+    const retry=root.children[0].children[1];assert.equal(retry.textContent,'重新載入');retry.onclick();await new Promise(setImmediate);assert.equal(calls,2);assert.equal(root.children.length,1);assert.match(root.children[0].children[0].textContent,/暫時無法載入/);
+    root.isConnected=false;await mountCoachingRequests(root,request);assert.equal(root.children.length,1);
+  }finally{globalThis.document=savedDocument}
+});
+
 test('學員意願自動更新不覆蓋草稿，舊回應不覆蓋新狀態，送出成功後讀取失敗不誤報',async()=>{
   const savedDocument=globalThis.document,savedTimer=globalThis.setTimeout,savedConfirm=globalThis.confirm,savedStorage=globalThis.sessionStorage,timers=[],stored=new Map();
   class Node{
