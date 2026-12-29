@@ -11,11 +11,16 @@ test('學員預約每頁十筆，翻頁失敗可重試，取消後保留目前�
     const request=async(path,options)=>{if(path==='/api/coaching/cancel'){items.find(x=>x.id===options.data.id).status='cancelled';return {}}if(fail)throw Error('offline');const q=new URLSearchParams(path.split('?')[1]);let page=Number(q.get('page'));const focus=items.findIndex(x=>x.id===q.get('focus'));if(focus>=0)page=Math.floor(focus/10)+1;return {bookings:items.slice((page-1)*10,page*10),page,pages:2,total:items.length}};
     items[0].endsAt='bad-time';items[1].requiresEndTime=true;items[1].endsAt=null;const list=createStudentBookingList(root,request,{onMessage:m=>messages.push(m),afterCancel:async()=>calendarRefreshes++});await list.refresh();
     let pager=root.children[10];assert.match(pager.children[1].textContent,/1\/2.*14/);assert.equal(pager.children[0].disabled,true);assert.match(root.children[0].textContent,/已完成/);assert.match(root.children[0].textContent,/結束時間待核對/);assert.match(root.children[1].textContent,/結束時間待核對/);assert.match(root.children[2].textContent,/講師2/);
-    fail=true;pager.children[2].onclick();await new Promise(setImmediate);assert.match(root.children.at(-1).textContent,/暫時無法更新/);assert.match(root.children[0].textContent,/講師0/);fail=false;
-    pager.children[2].onclick();await new Promise(setImmediate);pager=root.children[4];assert.match(pager.children[1].textContent,/2\/2/);assert.match(root.children[0].textContent,/講師10/);assert.equal(pager.children[2].disabled,true);
+    fail=true;pager.children[2].onclick();await new Promise(setImmediate);assert.match(root.children.at(-1).textContent,/不能視為沒有預約/);assert.match(root.children[0].textContent,/講師0/);fail=false;
+    root.children.at(-1).children.at(-1).onclick();await new Promise(setImmediate);pager=root.children[4];assert.match(pager.children[1].textContent,/2\/2/);assert.match(root.children[0].textContent,/講師10/);assert.equal(pager.children[2].disabled,true);
     await root.children[0].children.at(-1).onclick();assert.match(root.children[0].textContent,/已取消/);assert.match(root.children[4].children[1].textContent,/2\/2/);assert.equal(calendarRefreshes,1);assert.match(messages.at(-1),/已取消/);
     root.children[4].children[0].onclick();await new Promise(setImmediate);assert.match(root.children[10].children[1].textContent,/1\/2/);
   }finally{globalThis.document=originalDocument;globalThis.confirm=originalConfirm}
+});
+
+test('學員預約初次載入失敗可重試，成功後顯示資料',async()=>{
+  const originalDocument=globalThis.document;class Node{constructor(){this.children=[];this.textContent='';this.isConnected=true}append(...items){this.children.push(...items)}replaceChildren(){this.children=[];this.textContent=''}setAttribute(){}}
+  try{globalThis.document={createElement:()=>new Node()};const root=new Node();let fail=true;const list=createStudentBookingList(root,async()=>{if(fail)throw Error('offline');return {bookings:[{id:'a',startsAt:Date.now(),instructorName:'合成講師',status:'completed'}],page:1,pages:1,total:1}});await assert.rejects(list.refresh());assert.match(root.children[0].textContent,/不能視為沒有預約/);fail=false;root.children[0].children.at(-1).onclick();await new Promise(setImmediate);assert.match(root.children[0].textContent,/合成講師/)}finally{globalThis.document=originalDocument}
 });
 
 test('舊版服務依時間分頁並提示資料可能不完整',async()=>{

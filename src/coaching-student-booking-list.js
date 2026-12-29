@@ -10,7 +10,7 @@ export function createStudentBookingList(root,request,{isCurrent=()=>true,onMess
       if(!paged){const data=await request('/api/coaching/bookings'),ordered=[...data.bookings].sort((a,b)=>a.startsAt-b.startsAt||a.id.localeCompare(b.id)),index=focus&&selected?ordered.findIndex(item=>item.id===selected):-1;pages=Math.ceil(ordered.length/10);page=index>=0?Math.floor(index/10)+1:Math.min(target,Math.max(1,pages));result={bookings:ordered.slice((page-1)*10,page*10),page,pages,total:ordered.length,legacyHasMore:!!data.hasMore};snapshot=data}
       else snapshot={bookings:result.bookings,hasMore:result.total>result.bookings.length};
       if(!valid())return;onSnapshot(snapshot);page=result.page;pages=result.pages;selected=result.bookings[0]?.id??null;render(result);feedback.textContent='';
-    }catch(error){if(valid())feedback.textContent='預約暫時無法更新，請稍後重試。';throw error}finally{busy=false;setControls(false);if(queued&&valid()){queued=false;refresh().catch(()=>{})}}
+    }catch(error){if(valid()){feedback.textContent='預約暫時無法更新，不能視為沒有預約。';const retry=document.createElement('button');retry.type='button';retry.textContent='重新載入預約';retry.onclick=()=>{if(busy)return;retry.disabled=true;refresh({target,focus}).catch(()=>{})};feedback.append(' ',retry)}throw error}finally{busy=false;setControls(false);if(queued&&valid()){queued=false;refresh().catch(()=>{})}}
   }
   function render(result){
     root.replaceChildren();controls=[];if(!result.bookings.length){root.textContent='目前沒有預約。';root.append(feedback);return}
