@@ -3,11 +3,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+import {migrationStatements as statements} from './d1-migration-statements.mjs';
 import {createCoachingRequest,assignCoachingRequest,confirmCoachingRequest} from '../server/coaching-requests.mjs';
 import {cancelCoaching,listInstructorCoachingTimeIssues} from '../server/coaching-bookings.mjs';
 
-// Migration triggers contain internal semicolons, so treat each trigger as one statement.
-function statements(source){let rest=source.replace(/^\s*--.*$/gm,'').trim();const result=[];while(rest){let end;if(/^CREATE\s+TRIGGER\b/i.test(rest)){const match=/(?:;[ \t]*END[ \t]*;|^[ \t]*END[ \t]*;)/im.exec(rest);if(!match)throw Error('Unterminated migration trigger');end=match.index+match[0].length}else{end=rest.indexOf(';')+1;if(!end)throw Error('Unterminated migration statement')}result.push(rest.slice(0,end));rest=rest.slice(end).trim()}return result}
 const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',compatibilityDate:'2026-10-23',d1Databases:['DB']}));
 try{
   const db=await mf.getD1Database('DB');

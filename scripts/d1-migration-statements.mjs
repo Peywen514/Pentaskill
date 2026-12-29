@@ -1,0 +1,2 @@
+// Local emulator helper: preserve complete triggers with internal semicolons.
+export function migrationStatements(source){let rest=source.replace(/^\s*--.*$/gm,'').trim();const result=[];while(rest){let end;if(/^CREATE\s+TRIGGER\b/i.test(rest)){const match=/(?:;[ \t]*END[ \t]*;|^[ \t]*END[ \t]*;)/im.exec(rest);if(!match)throw Error('Unterminated migration trigger');end=match.index+match[0].length}else{end=rest.indexOf(';')+1;if(!end)throw Error('Unterminated migration statement')}result.push(rest.slice(0,end));rest=rest.slice(end).trim()}return result}
