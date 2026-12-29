@@ -1,0 +1,23 @@
+// Only for a fresh scripts/quote-shared-preview.mjs in-memory coaching instance.
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+const sitePort=Number(process.argv[3]??46483),adminPort=Number(process.argv[4]??46484);
+if(process.argv[2]!=='--synthetic-only'||![sitePort,adminPort].every(p=>Number.isInteger(p)&&p>=1024&&p<=65535&&p!==4175)||sitePort===adminPort)throw Error('Requires --synthetic-only and two distinct local in-memory preview ports');
+const site=`http://127.0.0.1:${sitePort}`,admin=`http://127.0.0.1:${adminPort}`;
+assert.match(await (await fetch(site+'/')).text(),/本機隔離測試/);
+const call=async(base,path,{data,cookie,expected=200}={})=>{const headers=cookie?{Cookie:cookie}:{};if(data){headers.Origin=base;headers['Content-Type']='application/json';headers['X-PentaSkill-Client']=base===admin?'admin':'web'}const response=await fetch(base+path,{method:data?'POST':'GET',headers,...(data?{body:JSON.stringify(data)}:{})});assert.equal(response.status,expected,`${path}: ${response.status}`);return response};
+const login=async email=>(await call(site,'/api/auth/login',{data:{email,password:'synthetic-only-123'}})).headers.get('set-cookie').split(';')[0];
+const student=await login('student@example.test'),teacher=await login('teacher@example.test');
+const get=async(base,path,cookie)=>await (await call(base,path,{cookie})).json();
+const people=(await get(admin,'/api/finance/people')).people;assert.ok(people.some(p=>p.id==='preview-admin'&&p.name==='測試管理員'));const instructor=people.find(p=>p.name==='示範講師'&&p.role==='instructor');assert.ok(instructor);
+const credits=()=>get(site,'/api/coaching-credits',student),before=await credits();assert.equal(before.available,3);assert.equal(before.reserved,0);
+const day=new Date(Date.now()+8*3600000+10*86400000).toISOString().slice(0,10),payload={clientRequestId:randomUUID(),topic:'合成端到端測試',preferences:[{day,period:'afternoon'}]};
+const created=await (await call(site,'/api/coaching/requests',{data:payload,cookie:student})).json();const repeated=await (await call(site,'/api/coaching/requests',{data:payload,cookie:student})).json();assert.equal(repeated.id,created.id);assert.deepEqual(await credits(),before);
+const assignment=await (await call(admin,'/api/coaching/request-assign',{data:{id:created.id,instructorId:instructor.id,stage:'agreed',expectedRevision:null}})).json();
+await call(admin,'/api/coaching/request-assign',{data:{id:created.id,instructorId:instructor.id,stage:'agreed',expectedRevision:null},expected:409});
+const startsAt=Date.parse(day+'T14:00:00+08:00'),confirm={id:created.id,instructorId:instructor.id,expectedRevision:assignment.revision,startsAt,endsAt:startsAt+7200000};
+const booking=await (await call(admin,'/api/coaching/request-confirm',{data:confirm})).json();await call(admin,'/api/coaching/request-confirm',{data:confirm,expected:409});
+let balance=await credits();assert.equal(balance.available,2);assert.equal(balance.reserved,1);assert.ok((await get(site,'/api/coaching/bookings-by-time?page=1',student)).bookings.some(b=>b.id===booking.id));assert.ok((await get(site,'/api/instructor/coaching/bookings',teacher)).bookings.some(b=>b.id===booking.id));assert.ok((await get(admin,'/api/coaching/bookings')).bookings.some(b=>b.id===booking.id));
+await call(site,'/api/coaching/cancel',{data:{id:booking.id},cookie:student});balance=await credits();assert.equal(balance.available,3);assert.equal(balance.reserved,0);
+const notices=(await get(site,'/api/instructor/coaching/notifications',teacher)).notifications;assert.equal(notices.filter(n=>n.event==='reserved').length,1);assert.equal(notices.filter(n=>n.event==='cancelled').length,1);
+console.log('合成 HTTP 意願、重送、安排版本衝突、確認、堂數、三方預約與取消通知通過；測試紀錄保留於記憶體。');
