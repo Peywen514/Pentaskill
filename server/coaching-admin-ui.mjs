@@ -5,7 +5,7 @@ export const coachingAdminJs=String.raw`(()=>{
   const post=data=>({method:'POST',headers:{'Content-Type':'application/json','X-PentaSkill-Client':'admin'},body:JSON.stringify(data)});
   const time=value=>new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
   function action(label,handler,feedback=output,success='已更新。'){const button=document.createElement('button');button.type='button';button.textContent=label;button.addEventListener('click',async()=>{button.disabled=true;try{await handler()}catch(error){feedback.textContent=error.message;button.disabled=false;return}try{await load();feedback.textContent=success}catch{feedback.textContent='操作已完成，但畫面暫時無法更新，請稍後重新整理。'}});return button}
-  let version=0,calendarVersion=0;
+  let version=0,calendarVersion=0,calendarLastSuccess=null;
   function bookingState(root,view){const message=document.createElement('p');message.setAttribute('role','status');message.setAttribute('aria-live','polite');root.append(message);return {root,view,message,selected:null,page:1,pages:0,total:0,busy:false,refreshPending:false,controls:[]}}
   const currentBookings=bookingState(bookings,'current'),archivedBookings=bookingState(completedBookings,'completed'),issueBookings=bookingState(timeIssues,'time-issues');
   function setBookingControls(state,busy){if(state.controls.length){state.controls[0].disabled=busy||state.page<=1;state.controls[1].disabled=busy||state.page>=state.pages}}
@@ -26,8 +26,9 @@ export const coachingAdminJs=String.raw`(()=>{
     const onMonthChange=()=>{loadCalendar(module)};
     if(!calendar._coachingCalendar)module.renderCoachingCalendar(calendar,[],calendarLabel,onMonthChange);
     const state=calendar._coachingCalendar,month=String(state.year).padStart(4,'0')+'-'+String(state.month).padStart(2,'0'),current=++calendarVersion,loading=document.createElement('p');loading.textContent='正在載入本月課程…';calendar.append(loading);
-    try{const result=await api('/api/coaching/calendar?month='+encodeURIComponent(month));if(current!==calendarVersion||!form.isConnected)return;module.renderCoachingCalendar(calendar,result.bookings.map(b=>({...b,calendarColors:true})),calendarLabel,onMonthChange);if(result.hasMore){const warning=document.createElement('p');warning.textContent='本月課程資料過多，行事曆僅顯示前 1000 筆，請勿視為完整。';calendar.append(warning)}}
-    catch{if(current!==calendarVersion||!form.isConnected)return;module.renderCoachingCalendar(calendar,[],calendarLabel,onMonthChange);const warning=document.createElement('p');warning.textContent='本月課程暫時無法載入，請稍後重試；此畫面不代表沒有課程。';calendar.append(warning)}
+    const show=result=>{module.renderCoachingCalendar(calendar,(result?.bookings??[]).map(b=>({...b,calendarColors:true})),calendarLabel,onMonthChange);if(result?.hasMore){const warning=document.createElement('p');warning.textContent='本月課程資料過多，行事曆僅顯示前 1000 筆，請勿視為完整。';calendar.append(warning)}};
+    try{const result=await api('/api/coaching/calendar?month='+encodeURIComponent(month));if(current!==calendarVersion||!form.isConnected)return;calendarLastSuccess={...result,month};show(result)}
+    catch{if(current!==calendarVersion||!form.isConnected)return;const saved=calendarLastSuccess?.month===month?calendarLastSuccess:null;show(saved);const warning=document.createElement('p'),retry=document.createElement('button');warning.setAttribute('role','status');warning.textContent=saved?'本月課程暫時無法更新，目前顯示上次載入的資料，可能不是最新狀態。':'本月課程暫時無法載入；此畫面不代表沒有課程。';retry.type='button';retry.textContent='重新載入本月課程';retry.addEventListener('click',()=>{if(retry.disabled||!form.isConnected)return;retry.disabled=true;loadCalendar(module)});warning.append(' ',retry);calendar.append(warning)}
   }
   async function load(){
     const requestList=document.querySelector('#coaching-requests');
